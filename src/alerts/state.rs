@@ -51,7 +51,11 @@ impl State {
 }
 
 /// `$XDG_STATE_HOME/codeblue`, normally `~/.local/state/codeblue`.
+/// For root: `/var/lib/codeblue`.
 pub fn folder() -> Result<PathBuf> {
+    if crate::config::is_root() {
+        return Ok(PathBuf::from("/var/lib/codeblue"));
+    }
     let base = crate::config::home_folder("XDG_STATE_HOME", ".local/state")?;
     Ok(base.join("codeblue"))
 }

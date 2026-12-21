@@ -33,7 +33,12 @@ codeblue install     # runs in the background, also after a restart
 ```
 
 Gmail needs an [app password](https://myaccount.google.com/apppasswords), not
-your normal one. Any other SMTP server works too.
+your normal one. Any other SMTP server works too. Alerts and reports come as
+clean HTML emails with colors and bars, plus a plain text version.
+
+As root (for `[[command]]` checks that need root), copy the program to a root
+folder first: `sudo install -m755 ~/.local/bin/codeblue /usr/local/bin/`, then
+`sudo codeblue init` and `sudo codeblue install`. Settings go to `/etc/codeblue`.
 
 An alert looks like this:
 
@@ -61,7 +66,7 @@ Most CPU
 | `codeblue run` | the same in this terminal |
 | `codeblue status` | is it running? open alerts, email problems |
 | `codeblue mute 2h`, `unmute` | no emails while you work on the server |
-| `codeblue report` | send a report now; `--print` only shows it |
+| `codeblue report` | send a report now; `--print` (text) or `--html` only show it |
 
 Exit codes of `check`: 0 ok, 1 warning, 2 critical, 3 unknown or codeblue failed.
 
@@ -135,6 +140,7 @@ service like healthchecks.io for that.
 
 ## Learn the code
 
+Full documentation: [the wiki](https://github.com/rafeyshamim/codeblue/wiki).
 [`docs/GUIDE.md`](docs/GUIDE.md) explains every file (in Hinglish).
 More from me: [riff](https://github.com/rafeyshamim/riff), Apple Music in the
 Linux terminal. Safety: [`SECURITY.md`](SECURITY.md). License: [MIT](LICENSE).

@@ -366,9 +366,20 @@ fn overlay(base: &mut Table, top: Table) {
 }
 
 /// `$XDG_CONFIG_HOME/codeblue/config.toml`, normally `~/.config/codeblue/config.toml`.
+/// For root: `/etc/codeblue/config.toml`.
 pub fn default_path() -> Result<PathBuf> {
+    if is_root() {
+        return Ok(PathBuf::from("/etc/codeblue/config.toml"));
+    }
     let folder = home_folder("XDG_CONFIG_HOME", ".config").context("use --config <file>")?;
     Ok(folder.join("codeblue/config.toml"))
+}
+
+/// Root has its own places: `sudo` may keep the HOME of the user, and root must
+/// never use files that the user can change.
+pub fn is_root() -> bool {
+    // SAFETY: plain call without arguments.
+    unsafe { libc::geteuid() == 0 }
 }
 
 /// The folder in `variable`, or else `fallback` in your home folder.

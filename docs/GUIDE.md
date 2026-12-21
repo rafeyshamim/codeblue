@@ -128,6 +128,19 @@ minute mein dobara koshish. Net aane par sab ek hi email mein jaati hain.
 hai. Expire hua toh browser sabko laal warning dikhata hai. Isliye 14 din pehle
 warning milti hai. **nginx** ek web server hai: browser ko website ki files wahi deta hai.
 
+**Email ka HTML:** `email/message.rs` har email do roop mein banata hai: saada
+text aur HTML. Mail programs `<style>` aur naye CSS hata dete hain, isliye HTML
+sirf tables aur `style="..."` se bana hai. Bar bhi do table cells hain (ek
+rangeen, ek grey). Dekhna ho toh: `codeblue report --html > r.html`, phir browser
+mein kholo. Har naam `escape()` se guzarta hai, taaki process ka naam `<b>` jaisa
+ho toh bhi wo text hi rahe, HTML na bane.
+
+**Root ke liye alag niyam:** root service jo program chalati hai, agar wo aapke
+user ki file ho, toh aapke user mein chalne wala koi bhi virus usko badal kar root
+ban sakta hai. Isliye `install` (as root) check karta hai ki program aur settings
+sirf root ki hon (`only_root`). Root ki settings `/etc/codeblue` mein, state
+`/var/lib/codeblue` mein.
+
 **Heartbeat kyun?** Server hi band ho gaya toh wo khud email nahi bhej sakta.
 Isliye codeblue har round ke baad ek address kholta hai. healthchecks.io dekhta
 hai ki ye aana band hua, aur wo aapko email karta hai.

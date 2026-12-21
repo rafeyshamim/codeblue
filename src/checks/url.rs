@@ -27,7 +27,11 @@ pub fn measure(config: &Url, limits: Days) -> Vec<Reading> {
 
 fn visit(config: &Url) -> Result<String> {
     let start = Instant::now();
-    let status = get(&config.address, *config.timeout)?;
+    // Errors may repeat the address, with its password or `?key=`.
+    let hide = |error: anyhow::Error| {
+        anyhow::anyhow!(format!("{error:#}").replace(&config.address, label(&config.address)))
+    };
+    let status = get(&config.address, *config.timeout).map_err(hide)?;
     if status != config.status {
         bail!("answers {status} instead of {}", config.status);
     }
@@ -73,7 +77,7 @@ mod tests {
     use std::{io::Write, net::TcpListener, thread};
 
     use super::*;
-    use crate::config::Config;
+    use crate::config::{Config, span::Span};
 
     #[test]
     fn hides_secrets_in_names() {
@@ -103,5 +107,15 @@ mod tests {
             (Level::Critical, "answers 503 instead of 200")
         );
         assert_eq!(check("status = 503").level, Level::Ok);
+        // A secret in the address must not show up in an error.
+        let site = Url {
+            address: "http://me:pw@127.0.0.1:1/?key=secret".into(),
+            status: 200,
+            timeout: Span(Duration::from_secs(2)),
+            hold: Span(Duration::ZERO),
+        };
+        let down = measure(&site, Config::parse("").unwrap().certificate).remove(0);
+        assert_eq!(down.level, Level::Critical);
+        assert!(!down.detail.contains("secret") && !down.detail.contains("pw"), "{}", down.detail);
     }
 }

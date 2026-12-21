@@ -23,7 +23,13 @@ pub fn init(path: &Path) -> Result<()> {
     let old = Config::load(path)?;
     println!("Press Enter to keep the value in [brackets].\n");
 
-    let email = ask("Your email address", old.email.to.first().map_or("", String::as_str))?;
+    let email = loop {
+        let email = ask("Your email address", old.email.to.first().map_or("", String::as_str))?;
+        if email.parse::<lettre::message::Mailbox>().is_ok() && email.contains('@') {
+            break email;
+        }
+        println!("  That is not an email address.");
+    };
     let username = if old.email.username.is_empty() { &email } else { &old.email.username };
     let username = ask("Send from this account", username)?;
     let guess = match username.rsplit('@').next() {

@@ -50,7 +50,7 @@ EMAIL ALERTS:
     codeblue run             keep checking and send emails
     codeblue install         do that in the background, also after a restart
     codeblue uninstall       stop and remove the background service
-    codeblue report          send a report now (--print: only show it)
+    codeblue report          send a report now (--print / --html: only show it)
     codeblue status          is it running? open alerts, email problems
     codeblue mute 2h         no emails for this time (30m, 2h, 1d)
     codeblue unmute          emails again
@@ -80,7 +80,8 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Result<u8> {
-    let (mut words, mut json, mut show, mut path) = (Vec::new(), false, false, None);
+    let (mut words, mut json, mut path) = (Vec::new(), false, None);
+    let mut show = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -89,7 +90,8 @@ fn run(args: Vec<String>) -> Result<u8> {
                 return print(concat!("codeblue ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0);
             }
             "--json" => json = true,
-            "--print" => show = true,
+            "--print" => show = Some(false),
+            "--html" => show = Some(true),
             "--config" => {
                 path = Some(PathBuf::from(args.next().context("--config needs a file name")?));
             }
@@ -101,8 +103,8 @@ fn run(args: Vec<String>) -> Result<u8> {
     if json && words != ["check"] {
         bail!("--json only works with `check`");
     }
-    if show && words != ["report"] {
-        bail!("--print only works with `report`");
+    if show.is_some() && words != ["report"] {
+        bail!("--print and --html only work with `report`");
     }
     let must_exist = path.is_some();
     let path = path.map_or_else(config::default_path, Ok)?;
@@ -158,9 +160,11 @@ fn load(path: &Path, must_exist: bool) -> Result<Config> {
 }
 
 /// `codeblue report`: the same email as the service sends, right now.
-fn report(config: &Config, path: &Path, show: bool) -> Result<()> {
+/// `show`: only print it, as text (`false`) or HTML (`true`).
+fn report(config: &Config, path: &Path, show: Option<bool>) -> Result<()> {
     // Find a missing password before the checks.
-    let mailer = if show { None } else { Some(Mailer::new(config, &password_file(path))?) };
+    let mailer =
+        if show.is_some() { None } else { Some(Mailer::new(config, &password_file(path))?) };
     let history = State::load(&alerts::state::folder()?)?.history;
     let mut processes = Processes::default();
     processes.measure();
@@ -172,6 +176,7 @@ fn report(config: &Config, path: &Path, show: bool) -> Result<()> {
             mailer.send(&email)?;
             print(&format!("Sent to {}.\n", config.email.to.join(", ")))
         }
+        None if show == Some(true) => print(&email.html),
         None => print(&format!("Subject: {}\n\n{}", email.subject, email.text)),
     }
 }

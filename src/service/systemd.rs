@@ -8,16 +8,11 @@ use anyhow::{Context, Result, bail};
 
 use crate::{
     alerts::state,
-    config::{Config, home_folder},
+    config::{Config, home_folder, is_root},
     email::smtp::{Mailer, password_file},
 };
 
 const NAME: &str = "codeblue.service";
-
-fn is_root() -> bool {
-    // SAFETY: plain call without arguments.
-    unsafe { libc::geteuid() == 0 }
-}
 
 fn unit_path() -> Result<PathBuf> {
     if is_root() {
@@ -31,6 +26,17 @@ pub fn install(config: &Config, config_path: &Path) -> Result<()> {
     Mailer::new(config, &password_file(config_path))?;
     let program = std::env::current_exe()?;
     let config_path = std::path::absolute(config_path)?;
+    if is_root() {
+        // The service runs as root: whoever can change these files could run
+        // anything as root.
+        only_root(&program).with_context(|| {
+            format!(
+                "copy codeblue to a root folder first: sudo install -m755 {} /usr/local/bin/",
+                program.display()
+            )
+        })?;
+        only_root(&config_path)?;
+    }
     let folder = state::folder()?;
     // Must exist before the service starts with a read-only file system.
     fs::create_dir_all(&folder)?;
@@ -75,6 +81,21 @@ pub fn uninstall() -> Result<()> {
     }
     systemctl(&["daemon-reload"])?;
     println!("The service is gone. Your settings are still there.");
+    Ok(())
+}
+
+/// The file and all folders above it belong to root, and nobody else may write.
+fn only_root(path: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let path = fs::canonicalize(path)?;
+    for part in path.ancestors() {
+        let info = fs::metadata(part)?;
+        // Group or others may write, and it is not a sticky folder like /tmp.
+        let writable = info.mode() & 0o022 != 0 && info.mode() & 0o1000 == 0;
+        if info.uid() != 0 || writable {
+            bail!("{} can be changed by other users than root", part.display());
+        }
+    }
     Ok(())
 }
 
@@ -124,6 +145,15 @@ fn unit(program: &Path, config: &Path, folder: &Path, root: bool) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_runs_only_root_files() {
+        assert!(only_root(Path::new("/usr/bin/sh")).is_ok());
+        let mine = std::env::temp_dir().join(format!("codeblue-root-{}", std::process::id()));
+        fs::write(&mine, "").unwrap();
+        assert!(only_root(&mine).unwrap_err().to_string().contains("other users than root"));
+        fs::remove_file(&mine).unwrap();
+    }
 
     #[test]
     fn writes_the_unit() {

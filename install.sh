@@ -70,6 +70,11 @@ install -m 755 "$TMP/codeblue" "$INSTALL_DIR/.codeblue.new"
 mv -f "$INSTALL_DIR/.codeblue.new" "$INSTALL_DIR/codeblue"
 say "installed $("$INSTALL_DIR/codeblue" --version) to $INSTALL_DIR/codeblue"
 
+# A running background service still uses the old file: restart it.
+if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet codeblue 2>/dev/null; then
+    systemctl --user restart codeblue && say "restarted the background service"
+fi
+
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
     *) say "note: $INSTALL_DIR is not in your PATH. Add it, for example:"

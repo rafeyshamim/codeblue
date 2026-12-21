@@ -96,7 +96,12 @@ impl Rules {
             if calm < lowest {
                 if alert.told.is_some() && config.send_recovery {
                     let lasted = duration(now.wall.saturating_sub(alert.since));
-                    tell(Kind::Recovered, Level::Ok, format!("fine again after {lasted}"));
+                    let detail = if calm >= Level::Warning {
+                        format!("no longer critical after {lasted} (still a warning)")
+                    } else {
+                        format!("fine again after {lasted}")
+                    };
+                    tell(Kind::Recovered, Level::Ok, detail);
                 }
                 self.open.remove(&reading.id);
                 continue;

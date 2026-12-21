@@ -60,7 +60,9 @@ pub fn run(config: &Config, config_path: &Path) -> Result<()> {
 
 /// Two services would send every email twice. The lock ends with the program.
 fn lock(folder: &Path) -> Result<File> {
-    state::write_private(&folder.join("folder"), "").ok(); // makes the folder
+    std::os::unix::fs::DirBuilderExt::mode(fs::DirBuilder::new().recursive(true), 0o700)
+        .create(folder)
+        .with_context(|| format!("could not create {}", folder.display()))?;
     let path = folder.join("lock");
     let file = File::create(&path).with_context(|| format!("could not use {}", path.display()))?;
     match file.try_lock() {
