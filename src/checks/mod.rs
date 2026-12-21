@@ -1,11 +1,13 @@
 //! The health checks. Each file reads one thing and returns a [`Reading`].
 //!
-//! To add a check: a new file here, and one line in [`run_all`].
+//! To add a check: a new file here, and one line in [`Checker::run`].
 
 mod cpu;
 mod disk;
 mod load;
 mod memory;
+pub mod network;
+pub mod processes;
 mod temperature;
 
 use anyhow::Result;
@@ -86,24 +88,45 @@ fn reading(id: &str, label: &str, unit: Unit, limits: Limits, measured: Measured
     }
 }
 
-/// Runs every check once. Takes about half a second (CPU use needs two samples).
-pub fn run_all(config: &Config) -> Vec<Reading> {
-    let (memory, swap) = memory::measure();
-    let mut all = vec![
-        reading("cpu", "CPU", Unit::Percent, config.cpu, cpu::measure()),
-        reading("memory", "Memory", Unit::Percent, config.memory, memory),
-        reading("swap", "Swap", Unit::Percent, config.swap, swap),
-        reading("load", "Load", Unit::PerCore, config.load, load::measure()),
-    ];
-    for path in &config.disk.paths {
-        let (id, label) = (format!("disk:{path}"), format!("Disk {path}"));
-        all.push(reading(&id, &label, Unit::Percent, config.disk.limits(), disk::measure(path)));
+/// Runs the checks. Keep it for the next run: CPU use is the difference to the
+/// run before.
+#[derive(Debug, Default)]
+pub struct Checker {
+    cpu: cpu::Cpu,
+}
+
+impl Checker {
+    /// Runs every check once. The first run takes about half a second.
+    pub fn run(&mut self, config: &Config) -> Vec<Reading> {
+        let (memory, swap) = memory::measure();
+        let mut all = vec![
+            reading("cpu", "CPU", Unit::Percent, config.cpu, self.cpu.measure()),
+            reading("memory", "Memory", Unit::Percent, config.memory, memory),
+            reading("swap", "Swap", Unit::Percent, config.swap, swap),
+            reading("load", "Load", Unit::PerCore, config.load, load::measure()),
+        ];
+        for path in &config.disk.paths {
+            let (id, label) = (format!("disk:{path}"), format!("Disk {path}"));
+            all.push(reading(
+                &id,
+                &label,
+                Unit::Percent,
+                config.disk.limits(),
+                disk::measure(path),
+            ));
+        }
+        if config.temperature.enabled {
+            let limits = config.temperature.limits();
+            all.push(reading(
+                "temperature",
+                "CPU heat",
+                Unit::Celsius,
+                limits,
+                temperature::measure(),
+            ));
+        }
+        all
     }
-    if config.temperature.enabled {
-        let limits = config.temperature.limits();
-        all.push(reading("temperature", "CPU heat", Unit::Celsius, limits, temperature::measure()));
-    }
-    all
 }
 
 /// The worst level of all readings.
@@ -138,7 +161,7 @@ mod tests {
 
     #[test]
     fn this_computer_can_be_read() {
-        let readings = run_all(&Config::parse("").unwrap());
+        let readings = Checker::default().run(&Config::parse("").unwrap());
         assert_eq!(readings.len(), 5);
         for reading in readings {
             let value = reading.value.unwrap_or_else(|| panic!("{}", reading.detail));

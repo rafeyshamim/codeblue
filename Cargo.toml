@@ -7,6 +7,7 @@ description = "Server health in your terminal: checks CPU, memory, disk and more
 [dependencies]
 anyhow = "1.0.105"
 libc = "0.2.191"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
@@ -15,3 +16,5 @@ toml = "1.2.3"
 lto = true
 codegen-units = 1
 strip = true
+# A crash in any thread restores the terminal and ends the program.
+panic = "abort"

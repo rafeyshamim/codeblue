@@ -1,6 +1,11 @@
 //! Small text helpers.
 
-use crate::checks::Unit;
+use crate::checks::{Level, Unit};
+
+/// Names from outside (processes) must not be able to control the terminal.
+pub fn clean(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}
 
 /// `1536` → `1.5 KiB`.
 pub fn bytes(count: u64) -> String {
@@ -36,12 +41,23 @@ pub fn value(value: f64, unit: Unit) -> String {
     }
 }
 
+/// Always shown next to the color, for people who cannot tell colors apart.
+pub fn word(level: Level) -> &'static str {
+    match level {
+        Level::Ok => "ok",
+        Level::Unknown => "unknown",
+        Level::Warning => "WARNING",
+        Level::Critical => "CRITICAL",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn formats() {
+        assert_eq!(clean("a\x1b[2Jb"), "a?[2Jb");
         assert_eq!(bytes(0), "0 B");
         assert_eq!(bytes(1023), "1023 B");
         assert_eq!(bytes(1536), "1.5 KiB");

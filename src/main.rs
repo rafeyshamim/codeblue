@@ -1,11 +1,13 @@
 //! codeblue: server health in your terminal.
 //!
 //! This file only reads the command line. The work is in:
-//! `config` (your limits), `checks` (reading the server), `output` (showing it).
+//! `config` (your limits), `checks` (reading the server), `output` (table and
+//! JSON), `ui` (the live view).
 
 mod checks;
 mod config;
 mod output;
+mod ui;
 
 use std::{
     env, fs,
@@ -24,6 +26,7 @@ const HELP: &str = "\
 codeblue — server health in your terminal
 
 USAGE:
+    codeblue                 live view (press ? for the keys)
     codeblue check           check this server once
     codeblue check --json    the same, for scripts
     codeblue config          create or check your settings file
@@ -68,18 +71,13 @@ fn run(args: Vec<String>) -> Result<u8> {
             _ => command = Some(arg),
         }
     }
-    let config_path = || path.clone().map_or_else(config::default_path, Ok);
     match command.as_deref() {
-        None => print(HELP).map(|()| 0),
-        Some("check") => {
-            if let Some(path) = path.as_ref().filter(|path| !path.exists()) {
-                bail!("{} does not exist", path.display());
-            }
-            check(&Config::load(&config_path()?)?, json)
-        }
+        None if json => bail!("--json only works with `check`"),
+        None => ui::run(load(path)?).map(|()| 0),
+        Some("check") => check(&load(path)?, json),
         Some("config") if json => bail!("--json only works with `check`"),
         Some("config") => {
-            let path = config_path()?;
+            let path = path.map_or_else(config::default_path, Ok)?;
             let created = config::create_default(&path)?;
             Config::load(&path)?;
             let state = if created { "Created" } else { "It is valid:" };
@@ -89,11 +87,18 @@ fn run(args: Vec<String>) -> Result<u8> {
     }
 }
 
+/// Loads the settings. A file named with `--config` must exist.
+fn load(path: Option<PathBuf>) -> Result<Config> {
+    if let Some(path) = path.as_ref().filter(|path| !path.exists()) {
+        bail!("{} does not exist", path.display());
+    }
+    Config::load(&path.map_or_else(config::default_path, Ok)?)
+}
+
 fn check(config: &Config, json: bool) -> Result<u8> {
-    let checks = checks::run_all(config);
+    let checks = checks::Checker::default().run(config);
     let level = checks::worst(&checks);
-    let name = if config.name.is_empty() { host_name() } else { config.name.clone() };
-    let snapshot = Snapshot { name, level, uptime_seconds: uptime(), checks };
+    let snapshot = Snapshot { name: server_name(config), level, uptime_seconds: uptime(), checks };
     if json {
         print(&output::json(&snapshot)?)?;
     } else {
@@ -117,7 +122,11 @@ fn print(text: &str) -> Result<()> {
     }
 }
 
-fn host_name() -> String {
+/// The name from the settings, or else the host name.
+fn server_name(config: &Config) -> String {
+    if !config.name.is_empty() {
+        return config.name.clone();
+    }
     let name = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let name = name.trim();
     if name.is_empty() { "this server".into() } else { name.into() }

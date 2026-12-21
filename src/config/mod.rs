@@ -4,6 +4,8 @@
 //! it, so you only need the lines you want to change. A new setting is one line
 //! in `default.toml` plus one field here.
 
+pub mod theme;
+
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -12,6 +14,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use toml::Table;
+
+use theme::Theme;
 
 /// Also written to disk by `codeblue config`.
 pub const DEFAULT_FILE: &str = include_str!("default.toml");
@@ -40,6 +44,14 @@ pub struct Temperature {
     pub critical: f64,
 }
 
+/// The live view.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    /// Seconds between updates.
+    pub refresh: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -50,6 +62,8 @@ pub struct Config {
     pub load: Limits,
     pub disk: Disk,
     pub temperature: Temperature,
+    pub ui: Ui,
+    pub theme: Theme,
 }
 
 impl Disk {
@@ -106,6 +120,9 @@ impl Config {
             if warning >= critical {
                 bail!("[{section}]: warning ({warning}) must be below critical ({critical})");
             }
+        }
+        if !(0.5..=60.0).contains(&self.ui.refresh) {
+            bail!("[ui] refresh: must be 0.5 to 60 seconds");
         }
         if let Some(path) = self.disk.paths.iter().find(|path| !path.starts_with('/')) {
             bail!("[disk] paths: \"{path}\" must start with /");
@@ -178,6 +195,10 @@ mod tests {
             ("cpu = 5", "cpu"),
             ("[disk]\npaths = [\"home\"]", "must start with /"),
             ("name = \"a\\nb\"", "one line"),
+            ("[ui]\nrefresh = 0", "0.5 to 60"),
+            ("[theme]\npreset = \"pink\"", "codeblue, riff"),
+            ("[theme]\naccent = \"#12\"", "unknown color \"#12\""),
+            ("[theme]\nborder = \"thick\"", "thick"),
             ("[cpu", "line 1"),
         ] {
             let error = format!("{:#}", Config::parse(text).unwrap_err());

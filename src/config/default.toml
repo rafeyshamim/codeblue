@@ -28,3 +28,16 @@ critical = 90
 enabled = false       # many virtual servers have no sensor
 warning = 80
 critical = 95
+
+[ui]                  # the live view (`codeblue`)
+refresh = 2.0         # seconds between updates (0.5-60)
+
+[theme]
+preset = "codeblue"   # codeblue | riff | nord | gruvbox | mono | terminal
+border = "rounded"    # rounded | plain | none
+# Change single colors: a name (red, light-blue), "#rrggbb" or 0-255.
+# accent = "#3b82f6"  # titles, keys
+# ok = "#22c55e"
+# warning = "#eab308"
+# critical = "#ef4444"
+# dim = "#6b7280"     # lines, less important text

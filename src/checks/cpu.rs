@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 
 use super::Measured;
 
-/// Time between the two samples.
+/// Time between the first two samples.
 const SAMPLE: Duration = Duration::from_millis(500);
 
 /// Time counters since boot, in clock ticks.
@@ -16,12 +16,27 @@ struct Ticks {
     total: u64,
 }
 
-pub fn measure() -> Measured {
-    let before = read()?;
-    thread::sleep(SAMPLE);
-    let percent = busy_percent(before, read()?)?;
-    let cores = super::load::cores();
-    Ok((percent, format!("{cores} cores")))
+/// Remembers the last sample, so only the first measurement has to wait.
+#[derive(Debug, Default)]
+pub struct Cpu {
+    last: Option<Ticks>,
+}
+
+impl Cpu {
+    pub fn measure(&mut self) -> Measured {
+        let before = match self.last.take() {
+            Some(ticks) => ticks,
+            None => {
+                let ticks = read()?;
+                thread::sleep(SAMPLE);
+                ticks
+            }
+        };
+        let now = read()?;
+        self.last = Some(now);
+        let cores = super::load::cores();
+        Ok((busy_percent(before, now)?, format!("{cores} cores")))
+    }
 }
 
 fn read() -> Result<Ticks> {

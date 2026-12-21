@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use super::{
     Snapshot,
-    format::{duration, value},
+    format::{duration, value, word},
 };
 use crate::checks::{Level, Reading, Unit};
 
@@ -42,16 +42,6 @@ fn bar(check: &Reading) -> String {
     let part = (check.value.unwrap_or(0.0) / full).clamp(0.0, 1.0);
     let filled = (part * BAR_WIDTH as f64).round() as usize;
     "█".repeat(filled) + &"░".repeat(BAR_WIDTH - filled)
-}
-
-/// Always shown next to the color, for people who cannot tell colors apart.
-fn word(level: Level) -> &'static str {
-    match level {
-        Level::Ok => "ok",
-        Level::Unknown => "unknown",
-        Level::Warning => "WARNING",
-        Level::Critical => "CRITICAL",
-    }
 }
 
 fn summary(checks: &[Reading]) -> String {
