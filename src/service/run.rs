@@ -4,7 +4,7 @@ use std::{
     fs::{self, File},
     path::Path,
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
@@ -14,18 +14,26 @@ use crate::{
         Notice, mute,
         rules::Now,
         state::{self, State},
+        system::System,
+        trend::FAR,
     },
-    checks::{Checker, Level, Reading, processes::Processes},
+    checks::{
+        self, Checker, Level, Reading,
+        processes::{Process, Processes},
+        url,
+    },
     config::Config,
     email::{
         message,
         smtp::{Mailer, password_file},
     },
     output::format::{local, now},
+    service::report::{self, History},
 };
 
 /// The state is saved at every change, and at least this often (seconds).
 const SAVE_EVERY: u64 = 300;
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn run(config: &Config, config_path: &Path) -> Result<()> {
     let folder = state::folder()?;
@@ -75,16 +83,20 @@ struct Watcher<'a> {
 
 impl Watcher<'_> {
     fn round(&mut self) {
-        let readings = self.checker.run(self.config);
+        let mut readings = self.checker.run(self.config);
         let processes = self.processes.measure();
         let wall = now();
+        self.look_ahead(&mut readings, wall);
         let muted = mute::until(self.folder, wall).is_some();
         let clock = local(wall);
         let quiet = self.config.alerts.quiet.contains((clock.tm_hour * 60 + clock.tm_min) as u32);
         let may_tell = |level| !muted && (level == Level::Critical || !quiet);
 
         let times = Now { steady: Instant::now(), wall };
-        let notices = self.state.rules.step(&readings, times, &self.config.alerts, may_tell);
+        let mut notices = self.state.rules.step(&readings, times, &self.config.alerts, may_tell);
+        let restart = self.config.alerts.restart;
+        notices.extend(self.state.system.update(System::read(), wall, restart));
+        self.state.history.add(wall, &readings, &notices);
         let mut changed = !notices.is_empty();
         for notice in &notices {
             log(notice);
@@ -93,6 +105,23 @@ impl Watcher<'_> {
         if !muted && self.state.outbox.ready(wall, self.config.alerts.max_per_hour) {
             self.send(&readings, &processes, wall);
             changed = true;
+        }
+        let report = &self.config.report;
+        if !muted
+            && report::is_due(report.schedule, report.minute(), self.state.history.since, wall)
+            && self.state.outbox.may_try(wall)
+        {
+            self.send_report(&readings, &processes, wall);
+            changed = true;
+        }
+        let heartbeat = &self.config.heartbeat.url;
+        if !heartbeat.is_empty() {
+            // The address is a secret, so it is not in the message.
+            match url::get(heartbeat, HEARTBEAT_TIMEOUT) {
+                Ok(200..=299) => {}
+                Ok(status) => eprintln!("codeblue: the heartbeat address answers {status}"),
+                Err(_) => eprintln!("codeblue: the heartbeat address does not answer"),
+            }
         }
 
         self.state.last_check = wall;
@@ -105,12 +134,45 @@ impl Watcher<'_> {
         }
     }
 
-    fn send(
-        &mut self,
-        readings: &[Reading],
-        processes: &[crate::checks::processes::Process],
-        wall: u64,
-    ) {
+    /// Adds "full in … days" for every disk with enough history.
+    fn look_ahead(&mut self, readings: &mut Vec<Reading>, wall: u64) {
+        let disks: Vec<(String, String, f64)> = readings
+            .iter()
+            .filter(|reading| reading.id.starts_with("disk:"))
+            .filter_map(|disk| Some((disk.id.clone(), disk.label.clone(), disk.value?)))
+            .collect();
+        for (id, label, percent) in disks {
+            let trend = self.state.trends.entry(id.clone()).or_default();
+            trend.add(wall, percent);
+            let Some(left) = trend.days_left() else { continue };
+            let detail = if left < FAR { "until it is full" } else { "not growing" };
+            let (id, label) = (format!("full:{id}"), format!("{label} full"));
+            readings.push(checks::days(
+                &id,
+                &label,
+                self.config.disk_full,
+                Ok((left, detail.into())),
+            ));
+        }
+    }
+
+    fn send_report(&mut self, readings: &[Reading], processes: &[Process], wall: u64) {
+        let history = &self.state.history;
+        let email = message::report(&self.server, history, wall, readings, processes);
+        match self.mailer.send(&email) {
+            Ok(()) => {
+                println!("report sent: {}", email.subject);
+                self.state.outbox.worked();
+                self.state.history = History { since: wall, ..History::default() };
+            }
+            Err(error) => {
+                eprintln!("codeblue: {error:#}");
+                self.state.outbox.failed(wall, format!("{error:#}"));
+            }
+        }
+    }
+
+    fn send(&mut self, readings: &[Reading], processes: &[Process], wall: u64) {
         let waiting = &self.state.outbox.waiting;
         let email = message::alert(&self.server, waiting, readings, processes);
         match self.mailer.send(&email) {
@@ -132,8 +194,6 @@ fn log(notice: &Notice) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::email::smtp::tests::{fake_server, settings};
 

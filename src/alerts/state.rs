@@ -2,6 +2,7 @@
 //! `~/.local/state/codeblue/state.json`.
 
 use std::{
+    collections::BTreeMap,
     fs, io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -10,8 +11,8 @@ use std::{
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::rules::Rules;
-use crate::email::outbox::Outbox;
+use super::{rules::Rules, system::System, trend::Trend};
+use crate::{email::outbox::Outbox, service::report::History};
 
 /// New fields need no migration: missing ones get their default.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -21,6 +22,10 @@ pub struct State {
     pub last_check: u64,
     pub rules: Rules,
     pub outbox: Outbox,
+    pub system: System,
+    /// By disk.
+    pub trends: BTreeMap<String, Trend>,
+    pub history: History,
 }
 
 impl State {

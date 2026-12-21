@@ -3,6 +3,8 @@
 pub mod mute;
 pub mod rules;
 pub mod state;
+pub mod system;
+pub mod trend;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +21,8 @@ pub enum Kind {
     Reminder,
     /// It is fine again.
     Recovered,
+    /// Something happened once, like a restart.
+    Event,
 }
 
 /// One piece of news for an email.

@@ -38,10 +38,45 @@ warning = 80
 critical = 95
 for = "2m"
 
+[services]            # systemd services that must run
+names = []            # like ["nginx", "postgresql"]
+for = "1m"
+
+[certificate]         # days until the SSL certificate of a [[url]] ends
+warning = 14
+critical = 5
+
+[disk_full]           # days until a disk is full, from its growth so far
+warning = 7           # (background service only, after one day)
+critical = 2
+
+# Websites, ports and your own checks: as many as you like.
+#
+# [[url]]
+# address = "https://example.com/"
+# status = 200        # expected answer
+# timeout = "10s"
+# for = "2m"
+#
+# [[tcp]]
+# address = "10.0.0.5:5432"
+# timeout = "5s"
+# for = "2m"
+#
+# [[command]]         # exit code 0 = ok, 1 = warning, 2 = critical
+# name = "backup"
+# run = ["/usr/local/bin/check-backup", "--today"]
+# timeout = "30s"
+# for = "0s"
+
+[heartbeat]           # called after every round. A dead server cannot send an
+url = ""              # email: a service like healthchecks.io then does it.
+
 [alerts]
 send_warnings = false # false: only critical sends an email at once
 send_recovery = true  # an email when it is fine again
 recover_margin = 5    # percent below the limit before it counts as fine
+restart = true        # an email after the computer was restarted
 repeat_every = "6h"   # reminder while it stays bad; "0s" = never
 max_per_hour = 10     # emails; more alerts are joined into the next one
 quiet = ""            # no warnings by email in this time, like "23:00-07:00"
@@ -55,6 +90,10 @@ port = 465
 security = "tls"      # tls | starttls | none (only for a mail server on this machine)
 # The password is never in this file. It is in the file `password` next to it,
 # or in the environment variable CODEBLUE_SMTP_PASSWORD.
+
+[report]
+schedule = "daily"    # off | daily | weekly (Monday)
+time = "09:00"
 
 [ui]                  # the live view (`codeblue`)
 refresh = 2.0         # seconds between updates (0.5-60)

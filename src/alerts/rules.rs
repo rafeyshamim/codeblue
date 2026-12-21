@@ -159,6 +159,7 @@ fn calm_level(reading: &Reading, margin: f64, open: Level) -> Level {
             let (warning, critical) = (lower(reading.warning), lower(reading.critical));
             Limits { warning, critical, hold: Span(reading.hold) }.level(value)
         }
+        Unit::State | Unit::Days => reading.level,
     }
 }
 

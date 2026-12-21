@@ -6,7 +6,7 @@ use super::{
     Snapshot,
     format::{duration, value, word},
 };
-use crate::checks::{Level, Reading, Unit};
+use crate::checks::{Level, Reading};
 
 const BAR_WIDTH: usize = 20;
 
@@ -36,10 +36,8 @@ fn line(text: &mut String, check: &Reading, label_width: usize, color: bool) {
     );
 }
 
-/// The bar is full at 100% (or at the critical limit for other units).
 fn bar(check: &Reading) -> String {
-    let full = if check.unit == Unit::Percent { 100.0 } else { check.critical };
-    let part = (check.value.unwrap_or(0.0) / full).clamp(0.0, 1.0);
+    let part = (check.value.unwrap_or(0.0) / check.full()).clamp(0.0, 1.0);
     let filled = (part * BAR_WIDTH as f64).round() as usize;
     "█".repeat(filled) + &"░".repeat(BAR_WIDTH - filled)
 }
@@ -68,6 +66,7 @@ fn paint(text: String, level: Level, color: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::Unit;
 
     fn check(label: &str, level: Level, value: Option<f64>) -> Reading {
         Reading {

@@ -5,8 +5,9 @@ use std::fmt::Write;
 use super::Message;
 use crate::{
     alerts::{Kind, Notice},
-    checks::{Level, Reading, processes::Process},
-    output::format::{bytes, clean, date_time, value, word},
+    checks::{self, Level, Reading, processes::Process},
+    output::format::{bytes, clean, date_time, duration, value, word},
+    service::report::History,
 };
 
 /// How many processes are listed.
@@ -31,7 +32,7 @@ pub fn alert(
     let mut page = Page::new(server);
     for notice in notices {
         let what = match notice.kind {
-            Kind::Raised => word(notice.level).to_uppercase(),
+            Kind::Raised | Kind::Event => word(notice.level).to_uppercase(),
             Kind::Reminder => format!("STILL {}", word(notice.level).to_uppercase()),
             Kind::Recovered => "OK".into(),
         };
@@ -42,6 +43,49 @@ pub fn alert(
         page.processes(processes);
     }
     page.readings(readings);
+    page.finish(subject)
+}
+
+/// The daily or weekly report.
+pub fn report(
+    server: &str,
+    history: &History,
+    now: u64,
+    readings: &[Reading],
+    processes: &[Process],
+) -> Message {
+    let bad = |notice: &&Notice| matches!(notice.kind, Kind::Raised | Kind::Event);
+    let problems = history.alerts.iter().filter(bad).count();
+    let worst = checks::worst(readings);
+    let news = match problems {
+        0 => "no alerts".to_string(),
+        1 => "1 alert".into(),
+        count => format!("{count} alerts"),
+    };
+    let subject = clean(&format!("[REPORT] {server}: {} now, {news}", word(worst).to_lowercase()));
+
+    let mut page = Page::new(server);
+    let since = if history.since == 0 { now } else { history.since };
+    let period = format!("{} to {}", date_time(since), date_time(now));
+    let up = crate::uptime().map_or(String::new(), |time| format!(", up {}", duration(time)));
+    page.notice(worst, &format!("Report: {news}"), &(period + &up));
+    page.readings(readings);
+    if !history.sums.is_empty() {
+        let mut rows = vec![vec!["Check".into(), "Average".into(), "Highest".into()]];
+        for sum in history.sums.values() {
+            let (average, highest) = (value(sum.average(), sum.unit), value(sum.highest, sum.unit));
+            rows.push(vec![clean(&sum.label), average, highest]);
+        }
+        page.table("Since the last report", &rows);
+    }
+    if !history.alerts.is_empty() {
+        let mut rows = vec![vec!["When".into(), "Level".into(), "What".into()]];
+        for notice in &history.alerts {
+            rows.push(vec![date_time(notice.at), word(notice.level).into(), clean(&notice.title)]);
+        }
+        page.table("Alerts", &rows);
+    }
+    page.processes(processes);
     page.finish(subject)
 }
 
@@ -190,6 +234,19 @@ mod tests {
         assert!(email.text.contains("OK: Disk / 40.0%"));
         assert!(email.text.contains("  <b>bad   90.0%  5 B      1"), "{}", email.text);
         assert!(email.html.contains("&lt;b&gt;bad") && !email.html.contains("<b>bad"));
+    }
+
+    #[test]
+    fn writes_the_report() {
+        let mut history = History::default();
+        let config = crate::config::Config::parse("").unwrap();
+        let readings = crate::checks::Checker::default().run(&config);
+        history.add(1000, &readings, &[notice(Kind::Raised, Level::Critical, "CPU 96.0%")]);
+        let email = report("web", &history, 2000, &readings, &[]);
+        assert!(email.subject.starts_with("[REPORT] web: ") && email.subject.ends_with("1 alert"));
+        for part in ["Average", "Highest", "Alerts", "CPU 96.0%", "Disk /"] {
+            assert!(email.text.contains(part), "no {part} in {}", email.text);
+        }
     }
 
     #[test]

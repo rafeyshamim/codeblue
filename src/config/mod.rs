@@ -54,6 +54,94 @@ pub struct Temperature {
     pub hold: Span,
 }
 
+/// Limits where less is worse.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Days {
+    pub warning: f64,
+    pub critical: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Services {
+    pub names: Vec<String>,
+    #[serde(rename = "for")]
+    pub hold: Span,
+}
+
+/// A website: `[[url]]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Url {
+    pub address: String,
+    #[serde(default = "status")]
+    pub status: u16,
+    #[serde(default = "seconds::<10>")]
+    pub timeout: Span,
+    #[serde(rename = "for", default = "seconds::<120>")]
+    pub hold: Span,
+}
+
+/// A port: `[[tcp]]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tcp {
+    pub address: String,
+    #[serde(default = "seconds::<5>")]
+    pub timeout: Span,
+    #[serde(rename = "for", default = "seconds::<120>")]
+    pub hold: Span,
+}
+
+/// Your own check: `[[command]]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Own {
+    pub name: String,
+    pub run: Vec<String>,
+    #[serde(default = "seconds::<30>")]
+    pub timeout: Span,
+    #[serde(rename = "for", default = "seconds::<0>")]
+    pub hold: Span,
+}
+
+fn status() -> u16 {
+    200
+}
+
+fn seconds<const SECONDS: u64>() -> Span {
+    Span(Duration::from_secs(SECONDS))
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Heartbeat {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Schedule {
+    Off,
+    Daily,
+    Weekly,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub schedule: Schedule,
+    pub time: String,
+}
+
+impl Report {
+    /// The time as minutes since midnight. Checked in [`Config::validate`].
+    pub fn minute(&self) -> u32 {
+        span::parse_clock(&self.time).unwrap_or(0)
+    }
+}
+
 /// When to send an email.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +150,7 @@ pub struct Alerts {
     pub send_recovery: bool,
     /// Percent of the limit.
     pub recover_margin: f64,
+    pub restart: bool,
     pub repeat_every: Span,
     pub max_per_hour: usize,
     pub quiet: Quiet,
@@ -106,8 +195,21 @@ pub struct Config {
     pub load: Limits,
     pub disk: Disk,
     pub temperature: Temperature,
+    pub services: Services,
+    pub certificate: Days,
+    pub disk_full: Days,
+    // Lists have no line in `default.toml`: `url = []` there and `[[url]]`
+    // below it in the same file would be a mistake in TOML.
+    #[serde(default)]
+    pub url: Vec<Url>,
+    #[serde(default)]
+    pub tcp: Vec<Tcp>,
+    #[serde(default)]
+    pub command: Vec<Own>,
+    pub heartbeat: Heartbeat,
     pub alerts: Alerts,
     pub email: Email,
+    pub report: Report,
     pub ui: Ui,
     pub theme: Theme,
 }
@@ -170,6 +272,15 @@ impl Config {
                 bail!("[{section}] for: at most \"1d\"");
             }
         }
+        self.validate_lists()?;
+        for (section, days) in [("certificate", self.certificate), ("disk_full", self.disk_full)] {
+            if !(days.critical >= 0.0 && days.warning > days.critical && days.warning < 365.0) {
+                bail!("[{section}]: critical must be 0 or more, and warning above it (days)");
+            }
+        }
+        if span::parse_clock(&self.report.time).is_none() {
+            bail!("[report] time: write it like \"09:00\"");
+        }
         if !(5..=3600).contains(&self.interval.as_secs()) {
             bail!("interval: must be \"5s\" to \"1h\"");
         }
@@ -188,6 +299,55 @@ impl Config {
         }
         if let Some(path) = self.disk.paths.iter().find(|path| !path.starts_with('/')) {
             bail!("[disk] paths: \"{path}\" must start with /");
+        }
+        Ok(())
+    }
+}
+
+impl Config {
+    fn validate_lists(&self) -> Result<()> {
+        let is_web = |text: &str| text.starts_with("https://") || text.starts_with("http://");
+        let odd = |text: &str| text.chars().any(|c| c.is_control() || c == ' ');
+        for name in &self.services.names {
+            if name.is_empty() || odd(name) {
+                bail!("[services] names: \"{}\" is not a service name", name.escape_debug());
+            }
+        }
+        for url in self.url.iter().map(|url| &url.address) {
+            if !is_web(url) || odd(url) {
+                bail!("[[url]] address: must start with https:// or http://");
+            }
+        }
+        if !self.heartbeat.url.is_empty() && !is_web(&self.heartbeat.url) {
+            bail!("[heartbeat] url: must start with https:// or http://");
+        }
+        for address in self.tcp.iter().map(|tcp| &tcp.address) {
+            let port = address.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok());
+            if port.is_none() || odd(address) {
+                bail!("[[tcp]] address: write it like \"10.0.0.5:5432\"");
+            }
+        }
+        for own in &self.command {
+            if own.name.is_empty() || own.name.chars().any(char::is_control) || own.run.is_empty() {
+                bail!("[[command]]: needs a name and a program in `run`");
+            }
+        }
+        let timeouts = (self.url.iter().map(|url| url.timeout))
+            .chain(self.tcp.iter().map(|tcp| tcp.timeout))
+            .chain(self.command.iter().map(|own| own.timeout));
+        for timeout in timeouts {
+            if !(1..=120).contains(&timeout.as_secs()) {
+                bail!("timeout: must be \"1s\" to \"2m\"");
+            }
+        }
+        // Two checks with one name would mix up their alerts.
+        let mut names: Vec<&String> = (self.url.iter().map(|url| &url.address))
+            .chain(self.tcp.iter().map(|tcp| &tcp.address))
+            .chain(self.command.iter().map(|own| &own.name))
+            .collect();
+        names.sort();
+        if let Some(twice) = names.windows(2).find(|pair| pair[0] == pair[1]) {
+            bail!("\"{}\" is there twice", twice[0]);
         }
         Ok(())
     }
@@ -263,6 +423,14 @@ mod tests {
             ("cpu = 5", "cpu"),
             ("[disk]\npaths = [\"home\"]", "must start with /"),
             ("name = \"a\\nb\"", "one line"),
+            ("[[url]]\naddress = \"example.com\"", "https://"),
+            ("[[url]]\naddress = \"https://a.b\"\ntimeout = \"0s\"", "timeout"),
+            ("[[tcp]]\naddress = \"db\"", "10.0.0.5:5432"),
+            ("[[tcp]]\naddress = \"a:1\"\n[[tcp]]\naddress = \"a:1\"", "twice"),
+            ("[[command]]\nname = \"x\"\nrun = []", "program"),
+            ("[services]\nnames = [\"a b\"]", "service name"),
+            ("[certificate]\nwarning = 3", "warning above"),
+            ("[report]\ntime = \"9\"", "09:00"),
             ("interval = \"1s\"", "\"5s\" to"),
             ("[cpu]\nfor = \"5 minutes\"", "\"5m\""),
             ("[cpu]\nfor = \"2d\"", "at most"),

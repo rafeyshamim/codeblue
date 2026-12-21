@@ -48,7 +48,7 @@ pub fn start(config: Config, output: Sender<Message>) -> Sender<Control> {
         loop {
             if !paused && Instant::now() >= due {
                 let sample = Sample {
-                    readings: checker.run(&config),
+                    readings: checker.run_live(&config),
                     processes: processes.measure(),
                     network: network.measure(),
                     uptime: crate::uptime(),

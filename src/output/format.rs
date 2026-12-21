@@ -62,6 +62,10 @@ pub fn value(value: f64, unit: Unit) -> String {
         Unit::Percent => format!("{:.1}%", (value * 10.0).floor() / 10.0),
         Unit::Celsius => format!("{:.1}°C", (value * 10.0).floor() / 10.0),
         Unit::PerCore => format!("{:.2}", (value * 100.0).floor() / 100.0),
+        Unit::State if value >= 1.0 => "down".into(),
+        Unit::State => if value > 0.0 { "warning" } else { "up" }.into(),
+        Unit::Days if value >= 365.0 => "> 1 year".into(),
+        Unit::Days => format!("{:.0} days", value.floor()),
     }
 }
 

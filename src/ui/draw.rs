@@ -142,7 +142,7 @@ fn check_line(buffer: &mut Buffer, area: Rect, row: u16, label: u16, app: &App, 
         put(buffer, area, row, column + 9, &reading.detail, dim);
         return;
     };
-    let full = full_value(reading);
+    let full = reading.full();
     if bar >= 4 {
         draw_bar(buffer, area, row, column, bar, reading, number / full, &colors);
         column += bar + 1;
@@ -164,11 +164,6 @@ fn check_line(buffer: &mut Buffer, area: Rect, row: u16, label: u16, app: &App, 
     put(buffer, area, row, column, &reading.detail, dim);
 }
 
-/// The value of a full bar: 100%, or a bit more than critical for other units.
-fn full_value(reading: &Reading) -> f64 {
-    if reading.unit == Unit::Percent { 100.0 } else { reading.critical * 1.25 }
-}
-
 /// The bar, with marks at your warning and critical limits.
 #[allow(clippy::too_many_arguments)]
 fn draw_bar(
@@ -183,15 +178,16 @@ fn draw_bar(
 ) {
     let cells = |part: f64| (part.clamp(0.0, 1.0) * f64::from(width)).round() as u16;
     let filled = cells(part);
-    let mark = |limit: f64| cells(limit / full_value(reading)).min(width - 1);
+    let mark = |limit: f64| cells(limit / reading.full()).min(width - 1);
     let style = Style::new().fg(colors.level(reading.level));
     let dim = Style::new().fg(colors.dim);
+    let marks = reading.unit != Unit::State;
     for cell in 0..width {
         let (text, style) = if cell < filled {
             ("█", style)
-        } else if cell == mark(reading.critical) {
+        } else if marks && cell == mark(reading.critical) {
             ("┃", Style::new().fg(colors.critical))
-        } else if cell == mark(reading.warning) {
+        } else if marks && cell == mark(reading.warning) {
             ("│", Style::new().fg(colors.warning))
         } else {
             ("░", dim)

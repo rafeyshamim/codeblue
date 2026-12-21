@@ -23,8 +23,8 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
-use alerts::mute;
-use checks::{Checker, Level};
+use alerts::{mute, state::State};
+use checks::{Checker, Level, processes::Processes};
 use config::Config;
 use email::{
     message,
@@ -48,6 +48,9 @@ EMAIL ALERTS:
     codeblue init            set up your email and limits (asks questions)
     codeblue test-mail       send a test email
     codeblue run             keep checking and send emails
+    codeblue install         do that in the background, also after a restart
+    codeblue uninstall       stop and remove the background service
+    codeblue report          send a report now (--print: only show it)
     codeblue status          is it running? open alerts, email problems
     codeblue mute 2h         no emails for this time (30m, 2h, 1d)
     codeblue unmute          emails again
@@ -65,6 +68,8 @@ EXIT CODES of `check`:
 const FAILED: u8 = 3;
 
 fn main() -> ExitCode {
+    // The library for encrypted connections. It can only be set once.
+    let _ = checks::certificate::encryption().install_default();
     match run(env::args().skip(1).collect()) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
@@ -75,7 +80,7 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Result<u8> {
-    let (mut words, mut json, mut path) = (Vec::new(), false, None);
+    let (mut words, mut json, mut show, mut path) = (Vec::new(), false, false, None);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -84,6 +89,7 @@ fn run(args: Vec<String>) -> Result<u8> {
                 return print(concat!("codeblue ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0);
             }
             "--json" => json = true,
+            "--print" => show = true,
             "--config" => {
                 path = Some(PathBuf::from(args.next().context("--config needs a file name")?));
             }
@@ -94,6 +100,9 @@ fn run(args: Vec<String>) -> Result<u8> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     if json && words != ["check"] {
         bail!("--json only works with `check`");
+    }
+    if show && words != ["report"] {
+        bail!("--print only works with `report`");
     }
     let must_exist = path.is_some();
     let path = path.map_or_else(config::default_path, Ok)?;
@@ -119,6 +128,9 @@ fn run(args: Vec<String>) -> Result<u8> {
             ))?;
         }
         ["run"] => service::run::run(&load()?, &path)?,
+        ["install"] => service::systemd::install(&load()?, &path)?,
+        ["uninstall"] => service::systemd::uninstall()?,
+        ["report"] => report(&load()?, &path, show)?,
         ["status"] => print(&service::status::status()?)?,
         ["mute", time] => {
             let time = config::span::parse_span(time)
@@ -132,10 +144,7 @@ fn run(args: Vec<String>) -> Result<u8> {
         ["unmute"] => {
             print(if mute::clear()? { "Emails are on again.\n" } else { "It was not muted.\n" })?;
         }
-        [first, ..] => bail!("unknown command `{}` (see `codeblue --help`)", {
-            let known = ["check", "config", "init", "test-mail", "run", "status", "mute", "unmute"];
-            if known.contains(&first) { words.join(" ") } else { first.to_string() }
-        }),
+        [..] => bail!("unknown command `{}` (see `codeblue --help`)", words.join(" ")),
     }
     Ok(0)
 }
@@ -146,6 +155,25 @@ fn load(path: &Path, must_exist: bool) -> Result<Config> {
         bail!("{} does not exist", path.display());
     }
     Config::load(path)
+}
+
+/// `codeblue report`: the same email as the service sends, right now.
+fn report(config: &Config, path: &Path, show: bool) -> Result<()> {
+    // Find a missing password before the checks.
+    let mailer = if show { None } else { Some(Mailer::new(config, &password_file(path))?) };
+    let history = State::load(&alerts::state::folder()?)?.history;
+    let mut processes = Processes::default();
+    processes.measure();
+    let checks = Checker::default().run(config);
+    let email =
+        message::report(&server_name(config), &history, now(), &checks, &processes.measure());
+    match mailer {
+        Some(mailer) => {
+            mailer.send(&email)?;
+            print(&format!("Sent to {}.\n", config.email.to.join(", ")))
+        }
+        None => print(&format!("Subject: {}\n\n{}", email.subject, email.text)),
+    }
 }
 
 fn check(config: &Config, json: bool) -> Result<u8> {

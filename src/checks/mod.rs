@@ -2,20 +2,26 @@
 //!
 //! To add a check: a new file here, and one line in [`Checker::run`].
 
+pub mod certificate;
+mod command;
 mod cpu;
 mod disk;
 mod load;
 mod memory;
 pub mod network;
 pub mod processes;
+mod services;
+mod slow;
+mod tcp;
 mod temperature;
+pub mod url;
 
 use std::time::Duration;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, Limits};
+use crate::config::{Config, Days, Limits, span::Span};
 
 /// How bad it is, from best to worst.
 ///
@@ -44,13 +50,17 @@ impl Limits {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Unit {
     Percent,
     Celsius,
     /// Load average per CPU core.
     PerCore,
+    /// 0 = fine, 0.5 = warning, 1 = broken.
+    State,
+    /// Days left: less is worse.
+    Days,
 }
 
 /// The result of one check.
@@ -73,8 +83,56 @@ pub struct Reading {
     pub detail: String,
 }
 
+impl Reading {
+    /// The value of a full bar.
+    pub fn full(&self) -> f64 {
+        match self.unit {
+            Unit::Percent => 100.0,
+            Unit::Celsius | Unit::PerCore => self.critical * 1.25,
+            Unit::State => 1.0,
+            Unit::Days => 90.0,
+        }
+    }
+}
+
+/// A check that only knows fine or broken.
+fn state(id: &str, label: &str, hold: Duration, level: Level, detail: String) -> Reading {
+    let value = match level {
+        Level::Ok => Some(0.0),
+        Level::Unknown => None,
+        Level::Warning => Some(0.5),
+        Level::Critical => Some(1.0),
+    };
+    Reading {
+        id: id.into(),
+        label: label.into(),
+        level,
+        value,
+        unit: Unit::State,
+        warning: 0.5,
+        critical: 1.0,
+        hold,
+        detail,
+    }
+}
+
+/// A check that counts days down.
+pub fn days(id: &str, label: &str, limits: Days, left: Measured) -> Reading {
+    let Days { warning, critical } = limits;
+    // One hour, so that one odd value sends nothing.
+    let hold = Span(Duration::from_secs(3600));
+    let mut reading = reading(id, label, Unit::Days, Limits { warning, critical, hold }, left);
+    reading.level = match reading.value {
+        Some(left) if left <= critical => Level::Critical,
+        Some(left) if left <= warning => Level::Warning,
+        Some(_) => Level::Ok,
+        None => Level::Unknown,
+    };
+    reading
+}
+
 /// What a check measured: the value and some words about it.
-type Measured = Result<(f64, String)>;
+pub type Measured = Result<(f64, String)>;
 
 fn reading(id: &str, label: &str, unit: Unit, limits: Limits, measured: Measured) -> Reading {
     let (value, detail) = match measured {
@@ -99,11 +157,26 @@ fn reading(id: &str, label: &str, unit: Unit, limits: Limits, measured: Measured
 #[derive(Debug, Default)]
 pub struct Checker {
     cpu: cpu::Cpu,
+    slow: slow::Slow,
 }
 
 impl Checker {
-    /// Runs every check once. The first run takes about half a second.
+    /// Runs every check once and waits for all of them.
     pub fn run(&mut self, config: &Config) -> Vec<Reading> {
+        let mut all = self.fast(config);
+        all.extend(slow::run(config));
+        all
+    }
+
+    /// For the live view: does not wait for websites and services.
+    pub fn run_live(&mut self, config: &Config) -> Vec<Reading> {
+        let mut all = self.fast(config);
+        all.extend(self.slow.latest(config));
+        all
+    }
+
+    /// What Linux knows at once. The first run takes about half a second.
+    fn fast(&mut self, config: &Config) -> Vec<Reading> {
         let (memory, swap) = memory::measure();
         let mut all = vec![
             reading("cpu", "CPU", Unit::Percent, config.cpu, self.cpu.measure()),
@@ -143,7 +216,6 @@ pub fn worst(readings: &[Reading]) -> Level {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::span::Span;
 
     const LIMITS: Limits = Limits { warning: 75.0, critical: 90.0, hold: Span(Duration::ZERO) };
 
