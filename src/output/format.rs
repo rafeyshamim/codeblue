@@ -1,0 +1,56 @@
+//! Small text helpers.
+
+use crate::checks::Unit;
+
+/// `1536` → `1.5 KiB`.
+pub fn bytes(count: u64) -> String {
+    const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let mut value = count as f64;
+    let mut unit = 0;
+    // 1023.95 would be printed as "1024.0".
+    while value >= 1023.95 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 { format!("{count} B") } else { format!("{value:.1} {}", UNITS[unit]) }
+}
+
+/// `93784` → `1d 2h`. Shows the two largest parts.
+pub fn duration(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60);
+    match (days, hours, minutes) {
+        (0, 0, 0) => format!("{seconds}s"),
+        (0, 0, _) => format!("{minutes}m"),
+        (0, ..) => format!("{hours}h {minutes}m"),
+        _ => format!("{days}d {hours}h"),
+    }
+}
+
+/// A value with its unit. Rounded down, so that "90%" is never shown for a
+/// value that is still below a limit of 90.
+pub fn value(value: f64, unit: Unit) -> String {
+    match unit {
+        Unit::Percent => format!("{:.1}%", (value * 10.0).floor() / 10.0),
+        Unit::Celsius => format!("{:.1}°C", (value * 10.0).floor() / 10.0),
+        Unit::PerCore => format!("{:.2}", (value * 100.0).floor() / 100.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats() {
+        assert_eq!(bytes(0), "0 B");
+        assert_eq!(bytes(1023), "1023 B");
+        assert_eq!(bytes(1536), "1.5 KiB");
+        assert_eq!(bytes(1024 * 1024 - 1), "1.0 MiB");
+        assert!(bytes(u64::MAX).ends_with(" PiB"));
+        assert_eq!(duration(42), "42s");
+        assert_eq!(duration(3700), "1h 1m");
+        assert_eq!(duration(93784), "1d 2h");
+        assert_eq!(value(89.99, Unit::Percent), "89.9%");
+        assert_eq!(value(0.5, Unit::PerCore), "0.50");
+    }
+}

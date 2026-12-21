@@ -1,0 +1,30 @@
+# codeblue settings. Delete a line to use its default.
+# A value at or above `warning` / `critical` gets that level.
+
+name = ""             # shown in the output; empty = the host name
+
+[cpu]                 # percent, all cores together
+warning = 75
+critical = 90
+
+[memory]              # percent; disk cache does not count as used
+warning = 80
+critical = 92
+
+[swap]                # percent
+warning = 50
+critical = 80
+
+[load]                # 5 minute load average divided by the CPU cores
+warning = 1.5
+critical = 3.0
+
+[disk]                # percent of space and of inodes (number of files)
+paths = ["/"]
+warning = 80
+critical = 90
+
+[temperature]         # degrees Celsius of the CPU
+enabled = false       # many virtual servers have no sensor
+warning = 80
+critical = 95
