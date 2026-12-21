@@ -11,7 +11,10 @@ Linux ki files (/proc, /sys)
         ▼
      Reading   (naam, value, level: ok / warning / critical)
         ├──▶ output/  `codeblue check` ka table ya JSON
-        └──▶ ui/      `codeblue` ka live view
+        ├──▶ ui/      `codeblue` ka live view
+        └──▶ alerts/  email bhejna hai ya nahi? ──▶ email/  bhejo
+                 ▲
+                 └── service/run.rs  ye sab har 30 second mein chalata hai
 ```
 
 Sab ek hi `Reading` use karte hain. Isliye live view aur `check` kabhi alag
@@ -36,6 +39,26 @@ tarah dikhata hai. Khud dekho: `cat /proc/loadavg`, `head -3 /proc/meminfo`.
 | `src/checks/temperature.rs` | CPU ka temperature |
 | `src/checks/network.rs` | download / upload speed |
 | `src/checks/processes.rs` | chal rahe programs |
+| `src/checks/slow.rs` | jo checks intezaar karte hain, unhe ek saath chalana |
+| `src/checks/services.rs` | systemd services chal rahi hain? |
+| `src/checks/url.rs` | website jawab de rahi hai? |
+| `src/checks/certificate.rs` | SSL certificate kitne din aur chalega |
+| `src/checks/tcp.rs` | port khula hai? |
+| `src/checks/command.rs` | aapki apni script chalana |
+| `src/config/span.rs` | `"5m"` aur `"23:00-07:00"` padhna |
+| `src/alerts/rules.rs` | **sabse zaroori:** kab email jaani chahiye |
+| `src/alerts/trend.rs` | disk kitne din mein bharegi |
+| `src/alerts/system.rs` | restart hua? RAM bharne se program band hua? |
+| `src/alerts/mute.rs` | `codeblue mute 2h` |
+| `src/alerts/state.rs` | restart ke baad bhi yaad rakhna (`state.json`) |
+| `src/email/message.rs` | email mein kya likha hoga |
+| `src/email/outbox.rs` | jo email abhi nahi gayi, use baad mein bhejna |
+| `src/email/smtp.rs` | email sach mein bhejna |
+| `src/service/run.rs` | background ka main loop |
+| `src/service/systemd.rs` | `install` / `uninstall` |
+| `src/service/report.rs` | roz / hafte ki report ka hisaab |
+| `src/service/status.rs` | `codeblue status` |
+| `src/setup.rs` | `codeblue init` ke sawaal |
 | `src/output/format.rs` | `1536` ko `1.5 KiB` banana, jaise chhote kaam |
 | `src/output/table.rs` | `check` ka rangeen table |
 | `src/ui/mod.rs` | live view ka main loop |
@@ -84,8 +107,34 @@ sampler thread ───┘
 - Main thread tab tak sota hai jab tak message na aaye, isliye CPU bachta hai.
 - Koi check atak jaye (jaise band padi network disk), tab bhi `q` kaam karega.
 
-**`unsafe` kahan hai?** `disk.rs` aur `processes.rs` mein, kyunki wahan seedhe C
-ke functions (`statvfs`, `sysconf`) bulate hain. Rust unhe check nahi kar sakta,
+**Email kab jaati hai?** `rules.rs` har check ke liye ye karta hai:
+
+```
+theek ──kharab──▶ pending ──`for` jitni der kharab──▶ alert khula (1 email)
+  ▲                  │                                     │
+  └──theek ho gaya───┘      limit se 5% neeche aaya ───────┘ (1 email: OK)
+```
+
+- `for` na ho toh har 2 second ke spike par email aati.
+- 5% margin (`recover_margin`) na ho toh 89, 91, 89, 91 par baar-baar email aati.
+- `state.json` na ho toh program restart hote hi wahi email dobara aati.
+- Function ko time bahar se milta hai (`Now`), isliye test 48 ghante ek pal mein
+  chala leta hai.
+
+**Internet band ho toh?** Email `outbox` mein rukti hai: 1, 5, 15, phir har 30
+minute mein dobara koshish. Net aane par sab ek hi email mein jaati hain.
+
+**SSL certificate kya hai?** Website ka pehchaan-patra, jiski expiry date hoti
+hai. Expire hua toh browser sabko laal warning dikhata hai. Isliye 14 din pehle
+warning milti hai. **nginx** ek web server hai: browser ko website ki files wahi deta hai.
+
+**Heartbeat kyun?** Server hi band ho gaya toh wo khud email nahi bhej sakta.
+Isliye codeblue har round ke baad ek address kholta hai. healthchecks.io dekhta
+hai ki ye aana band hua, aur wo aapko email karta hai.
+
+**`unsafe` kahan hai?** Jahan seedhe C ke functions bulate hain: `disk.rs`,
+`processes.rs`, `format.rs` (local time), `report.rs`, `command.rs` (program band
+karna), `systemd.rs`, `setup.rs` (password chhupana). Rust unhe check nahi kar sakta,
 isliye har jagah `SAFETY` comment batata hai ki ye theek kyun hai.
 
 ## 4. Rust ke words jo yahan dikhenge
@@ -105,11 +154,13 @@ isliye har jagah `SAFETY` comment batata hai ki ye theek kyun hai.
 **Naya check jodo:**
 1. `src/checks/mera.rs` banao, `pub fn measure() -> Measured` ke saath. Ye
    `Ok((value, "detail".into()))` dega.
-2. `src/checks/mod.rs` mein `mod mera;` aur `Checker::run` mein ek `reading(...)` line.
+2. `src/checks/mod.rs` mein `mod mera;` aur `Checker::fast` mein ek `reading(...)` line.
+   Agar check ko intezaar karna padta hai (network), toh `slow.rs` ke `run` mein.
 3. `default.toml` mein limits, aur `config/mod.rs` ke `Config` mein field aur
    `validate` mein ek line.
 
-Table, JSON aur live view mein wo apne aap dikhega.
+Table, JSON, live view, email aur report mein wo apne aap dikhega. Code likhe
+bina bhi check jod sakte ho: settings mein `[[command]]`.
 
 **Naya theme jodo:** `src/config/theme.rs` ke `PRESETS` mein ek line. Order:
 accent, ok, warning, critical, dim.
