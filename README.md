@@ -8,7 +8,7 @@ your own limits, email alerts and daily reports, in one small Rust program for L
 
 ![The live view of codeblue](docs/live.svg)
 
-- **Small:** one 3.6 MB file, about 5 MB RAM. No database, no web page, no open port, no root.
+- **Small:** one 3.6 MB file, 5 to 8 MB RAM. No database, no web page, no open port, no root.
 - **Quiet:** one email when something stays bad, one when it is fine again. Short
   spikes, jumping values and restarts send nothing extra.
 - **More than CPU:** disks (and *when* they will be full), systemd services,
@@ -136,4 +136,5 @@ service like healthchecks.io for that.
 ## Learn the code
 
 [`docs/GUIDE.md`](docs/GUIDE.md) explains every file (in Hinglish).
-Safety: [`SECURITY.md`](SECURITY.md). License: [MIT](LICENSE).
+More from me: [riff](https://github.com/rafeyshamim/riff), Apple Music in the
+Linux terminal. Safety: [`SECURITY.md`](SECURITY.md). License: [MIT](LICENSE).

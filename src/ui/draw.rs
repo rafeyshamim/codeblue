@@ -119,14 +119,31 @@ fn readings(buffer: &mut Buffer, area: Rect, app: &App, readings: &[Reading]) ->
         shown.truncate(usize::from(area.height));
     }
     let label = shown.iter().map(|r| r.label.chars().count()).max().unwrap_or(0).min(16) as u16;
+    let widest = shown.iter().map(|r| words(r)).filter(|w| *w <= LONG).max().unwrap_or(0);
     for (row, reading) in (0..).zip(&shown) {
-        check_line(buffer, area, row, label, app, reading);
+        check_line(buffer, area, row, (label, widest), app, reading);
     }
     below(area, shown.len() as u16)
 }
 
+/// A longer detail gets no graph.
+const LONG: u16 = 34;
+
+fn words(reading: &Reading) -> u16 {
+    reading.detail.chars().count() as u16
+}
+
 /// `label  bar  value  level  graph  detail`; what does not fit is left out.
-fn check_line(buffer: &mut Buffer, area: Rect, row: u16, label: u16, app: &App, reading: &Reading) {
+/// `widths`: of the names and of the details.
+fn check_line(
+    buffer: &mut Buffer,
+    area: Rect,
+    row: u16,
+    widths: (u16, u16),
+    app: &App,
+    reading: &Reading,
+) {
+    let (label, widest) = widths;
     let colors = app.colors();
     let (dim, style) = (Style::new().fg(colors.dim), level_style(&colors, reading.level));
     let name: String = reading.label.chars().take(usize::from(label)).collect();
@@ -152,11 +169,12 @@ fn check_line(buffer: &mut Buffer, area: Rect, row: u16, label: u16, app: &App, 
     column += VALUE + 2;
     put(buffer, area, row, column, word(reading.level), style);
     column += WORD + 2;
-    let detail = reading.detail.chars().count() as u16;
     let left = area.width.saturating_sub(column);
-    // The words come before the graph if there is no room for both.
-    let graph = left.saturating_sub(detail + 2).min(40);
-    if graph >= 8 {
+    // All graphs have the same width, so they stand below each other. A very
+    // long detail (an error) takes the place of its graph.
+    let graph = left.saturating_sub(widest + 2).min(40);
+    let graph = if words(reading) > LONG { 0 } else { graph };
+    if graph >= 6 {
         let graph_text = app.history.graph(&reading.id, full, usize::from(graph));
         put(buffer, area, row, column, &graph_text, Style::new().fg(colors.accent));
         column += graph + 2;
