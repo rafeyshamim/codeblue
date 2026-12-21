@@ -1,26 +1,39 @@
 //! codeblue: server health in your terminal.
 //!
 //! This file only reads the command line. The work is in:
-//! `config` (your limits), `checks` (reading the server), `output` (table and
-//! JSON), `ui` (the live view).
+//! `config` (your settings), `checks` (reading the server), `output` (table and
+//! JSON), `ui` (the live view), `alerts` (when to send an email), `email`
+//! (sending it), `service` (the background program), `setup` (`codeblue init`).
 
+mod alerts;
 mod checks;
 mod config;
+mod email;
 mod output;
+mod service;
+mod setup;
 mod ui;
 
 use std::{
     env, fs,
     io::{self, IsTerminal, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
 use anyhow::{Context, Result, bail};
 
-use checks::Level;
+use alerts::mute;
+use checks::{Checker, Level};
 use config::Config;
-use output::Snapshot;
+use email::{
+    message,
+    smtp::{Mailer, password_file},
+};
+use output::{
+    Snapshot,
+    format::{date_time, now},
+};
 
 const HELP: &str = "\
 codeblue — server health in your terminal
@@ -30,6 +43,14 @@ USAGE:
     codeblue check           check this server once
     codeblue check --json    the same, for scripts
     codeblue config          create or check your settings file
+
+EMAIL ALERTS:
+    codeblue init            set up your email and limits (asks questions)
+    codeblue test-mail       send a test email
+    codeblue run             keep checking and send emails
+    codeblue status          is it running? open alerts, email problems
+    codeblue mute 2h         no emails for this time (30m, 2h, 1d)
+    codeblue unmute          emails again
 
 OPTIONS:
     --config <file>    use another settings file
@@ -54,7 +75,7 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Result<u8> {
-    let (mut command, mut json, mut path) = (None, false, None);
+    let (mut words, mut json, mut path) = (Vec::new(), false, None);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -67,36 +88,68 @@ fn run(args: Vec<String>) -> Result<u8> {
                 path = Some(PathBuf::from(args.next().context("--config needs a file name")?));
             }
             _ if arg.starts_with('-') => bail!("unknown option `{arg}` (see `codeblue --help`)"),
-            _ if command.is_some() => bail!("unexpected `{arg}` (see `codeblue --help`)"),
-            _ => command = Some(arg),
+            _ => words.push(arg),
         }
     }
-    match command.as_deref() {
-        None if json => bail!("--json only works with `check`"),
-        None => ui::run(load(path)?).map(|()| 0),
-        Some("check") => check(&load(path)?, json),
-        Some("config") if json => bail!("--json only works with `check`"),
-        Some("config") => {
-            let path = path.map_or_else(config::default_path, Ok)?;
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if json && words != ["check"] {
+        bail!("--json only works with `check`");
+    }
+    let must_exist = path.is_some();
+    let path = path.map_or_else(config::default_path, Ok)?;
+    let load = || load(&path, must_exist);
+    match words[..] {
+        [] => ui::run(load()?)?,
+        ["check"] => return check(&load()?, json),
+        ["config"] => {
             let created = config::create_default(&path)?;
             Config::load(&path)?;
             let state = if created { "Created" } else { "It is valid:" };
-            print(&format!("{state} {}\n", path.display())).map(|()| 0)
+            print(&format!("{state} {}\n", path.display()))?;
         }
-        Some(other) => bail!("unknown command `{other}` (see `codeblue --help`)"),
+        ["init"] => setup::init(&path)?,
+        ["test-mail"] => {
+            let config = load()?;
+            let mailer = Mailer::new(&config, &password_file(&path))?;
+            let checks = Checker::default().run(&config);
+            mailer.send(&message::test(&server_name(&config), &checks))?;
+            print(&format!(
+                "Sent to {}. Look in the spam folder too.\n",
+                config.email.to.join(", ")
+            ))?;
+        }
+        ["run"] => service::run::run(&load()?, &path)?,
+        ["status"] => print(&service::status::status()?)?,
+        ["mute", time] => {
+            let time = config::span::parse_span(time)
+                .filter(|time| (60..=30 * 86400).contains(&time.as_secs()))
+                .context("use a time from 1m to 30d, like `codeblue mute 2h`")?;
+            let until = now() + time.as_secs();
+            mute::set(until)?;
+            print(&format!("No emails until {}.\n", date_time(until)))?;
+        }
+        ["mute"] => bail!("for how long? Like `codeblue mute 2h`"),
+        ["unmute"] => {
+            print(if mute::clear()? { "Emails are on again.\n" } else { "It was not muted.\n" })?;
+        }
+        [first, ..] => bail!("unknown command `{}` (see `codeblue --help`)", {
+            let known = ["check", "config", "init", "test-mail", "run", "status", "mute", "unmute"];
+            if known.contains(&first) { words.join(" ") } else { first.to_string() }
+        }),
     }
+    Ok(0)
 }
 
 /// Loads the settings. A file named with `--config` must exist.
-fn load(path: Option<PathBuf>) -> Result<Config> {
-    if let Some(path) = path.as_ref().filter(|path| !path.exists()) {
+fn load(path: &Path, must_exist: bool) -> Result<Config> {
+    if must_exist && !path.exists() {
         bail!("{} does not exist", path.display());
     }
-    Config::load(&path.map_or_else(config::default_path, Ok)?)
+    Config::load(path)
 }
 
 fn check(config: &Config, json: bool) -> Result<u8> {
-    let checks = checks::Checker::default().run(config);
+    let checks = Checker::default().run(config);
     let level = checks::worst(&checks);
     let snapshot = Snapshot { name: server_name(config), level, uptime_seconds: uptime(), checks };
     if json {

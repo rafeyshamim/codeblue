@@ -1,5 +1,7 @@
 //! Small text helpers.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::checks::{Level, Unit};
 
 /// Names from outside (processes) must not be able to control the terminal.
@@ -29,6 +31,28 @@ pub fn duration(seconds: u64) -> String {
         (0, ..) => format!("{hours}h {minutes}m"),
         _ => format!("{days}d {hours}h"),
     }
+}
+
+/// Seconds since 1970.
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
+}
+
+/// The clock of this computer for a time in seconds since 1970.
+pub fn local(time: u64) -> libc::tm {
+    let time = time as libc::time_t;
+    // SAFETY: `tm` is plain data, all zeros is a valid value.
+    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are valid; on failure `parts` stays zero.
+    unsafe { libc::localtime_r(&time, &mut parts) };
+    parts
+}
+
+/// `2026-12-22 14:02`
+pub fn date_time(time: u64) -> String {
+    let t = local(time);
+    let (year, month) = (t.tm_year + 1900, t.tm_mon + 1);
+    format!("{year}-{month:02}-{:02} {:02}:{:02}", t.tm_mday, t.tm_hour, t.tm_min)
 }
 
 /// A value with its unit. Rounded down, so that "90%" is never shown for a

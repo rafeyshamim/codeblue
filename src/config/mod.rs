@@ -4,28 +4,34 @@
 //! it, so you only need the lines you want to change. A new setting is one line
 //! in `default.toml` plus one field here.
 
+pub mod span;
 pub mod theme;
 
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use toml::Table;
 
+use span::{Quiet, Span};
 use theme::Theme;
 
 /// Also written to disk by `codeblue config`.
 pub const DEFAULT_FILE: &str = include_str!("default.toml");
 
-/// The two limits of a check.
+/// The limits of a check.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     pub warning: f64,
     pub critical: f64,
+    /// `for`: how long it must stay bad before an email.
+    #[serde(rename = "for")]
+    pub hold: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -34,6 +40,8 @@ pub struct Disk {
     pub paths: Vec<String>,
     pub warning: f64,
     pub critical: f64,
+    #[serde(rename = "for")]
+    pub hold: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -42,6 +50,41 @@ pub struct Temperature {
     pub enabled: bool,
     pub warning: f64,
     pub critical: f64,
+    #[serde(rename = "for")]
+    pub hold: Span,
+}
+
+/// When to send an email.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alerts {
+    pub send_warnings: bool,
+    pub send_recovery: bool,
+    /// Percent of the limit.
+    pub recover_margin: f64,
+    pub repeat_every: Span,
+    pub max_per_hour: usize,
+    pub quiet: Quiet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Security {
+    Tls,
+    StartTls,
+    None,
+}
+
+/// How to send an email.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Email {
+    pub to: Vec<String>,
+    pub username: String,
+    pub from: String,
+    pub host: String,
+    pub port: u16,
+    pub security: Security,
 }
 
 /// The live view.
@@ -56,25 +99,28 @@ pub struct Ui {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub name: String,
+    pub interval: Span,
     pub cpu: Limits,
     pub memory: Limits,
     pub swap: Limits,
     pub load: Limits,
     pub disk: Disk,
     pub temperature: Temperature,
+    pub alerts: Alerts,
+    pub email: Email,
     pub ui: Ui,
     pub theme: Theme,
 }
 
 impl Disk {
     pub fn limits(&self) -> Limits {
-        Limits { warning: self.warning, critical: self.critical }
+        Limits { warning: self.warning, critical: self.critical, hold: self.hold }
     }
 }
 
 impl Temperature {
     pub fn limits(&self) -> Limits {
-        Limits { warning: self.warning, critical: self.critical }
+        Limits { warning: self.warning, critical: self.critical, hold: self.hold }
     }
 }
 
@@ -112,7 +158,7 @@ impl Config {
             ("disk", self.disk.limits(), percent),
             ("temperature", self.temperature.limits(), 150.0),
         ] {
-            let Limits { warning, critical } = limits;
+            let Limits { warning, critical, hold } = limits;
             // Written so that `nan` (valid TOML) fails too.
             if !(warning > 0.0 && critical <= max) {
                 bail!("[{section}]: limits must be above 0 and at most {max}");
@@ -120,6 +166,22 @@ impl Config {
             if warning >= critical {
                 bail!("[{section}]: warning ({warning}) must be below critical ({critical})");
             }
+            if *hold > Duration::from_secs(86400) {
+                bail!("[{section}] for: at most \"1d\"");
+            }
+        }
+        if !(5..=3600).contains(&self.interval.as_secs()) {
+            bail!("interval: must be \"5s\" to \"1h\"");
+        }
+        if !(0.0..=50.0).contains(&self.alerts.recover_margin) {
+            bail!("[alerts] recover_margin: must be 0 to 50");
+        }
+        if self.alerts.max_per_hour == 0 {
+            bail!("[alerts] max_per_hour: must be at least 1");
+        }
+        let local = ["localhost", "127.0.0.1", "::1"].contains(&self.email.host.as_str());
+        if self.email.security == Security::None && !local {
+            bail!("[email] security = \"none\" is only allowed for a mail server on this machine");
         }
         if !(0.5..=60.0).contains(&self.ui.refresh) {
             bail!("[ui] refresh: must be 0.5 to 60 seconds");
@@ -145,11 +207,16 @@ fn overlay(base: &mut Table, top: Table) {
 
 /// `$XDG_CONFIG_HOME/codeblue/config.toml`, normally `~/.config/codeblue/config.toml`.
 pub fn default_path() -> Result<PathBuf> {
-    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    let folder = absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
-        .context("HOME is not set: use --config <file>")?;
+    let folder = home_folder("XDG_CONFIG_HOME", ".config").context("use --config <file>")?;
     Ok(folder.join("codeblue/config.toml"))
+}
+
+/// The folder in `variable`, or else `fallback` in your home folder.
+pub fn home_folder(variable: &str, fallback: &str) -> Result<PathBuf> {
+    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    absolute(variable)
+        .or_else(|| absolute("HOME").map(|home| home.join(fallback)))
+        .context("HOME is not set")
 }
 
 /// Writes the default file if there is none yet. Returns `true` if it was created.
@@ -177,7 +244,8 @@ mod tests {
     fn your_file_changes_only_what_it_names() {
         let config =
             Config::parse("[cpu]\ncritical = 95\n[disk]\npaths = [\"/\", \"/home\"]").unwrap();
-        assert_eq!(config.cpu, Limits { warning: 75.0, critical: 95.0 });
+        assert_eq!((config.cpu.warning, config.cpu.critical), (75.0, 95.0));
+        assert_eq!(config.cpu.hold.as_secs(), 300);
         assert_eq!(config.disk.paths, ["/", "/home"]);
         assert_eq!(config.disk.critical, 90.0);
         assert_eq!(config.memory, Config::parse("").unwrap().memory);
@@ -195,6 +263,11 @@ mod tests {
             ("cpu = 5", "cpu"),
             ("[disk]\npaths = [\"home\"]", "must start with /"),
             ("name = \"a\\nb\"", "one line"),
+            ("interval = \"1s\"", "\"5s\" to"),
+            ("[cpu]\nfor = \"5 minutes\"", "\"5m\""),
+            ("[cpu]\nfor = \"2d\"", "at most"),
+            ("[alerts]\nquiet = \"25:00-07:00\"", "23:00-07:00"),
+            ("[email]\nsecurity = \"none\"", "on this machine"),
             ("[ui]\nrefresh = 0", "0.5 to 60"),
             ("[theme]\npreset = \"pink\"", "codeblue, riff"),
             ("[theme]\naccent = \"#12\"", "unknown color \"#12\""),

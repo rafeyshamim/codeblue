@@ -171,6 +171,7 @@ pub mod tests {
             unit: Unit::Percent,
             warning: 75.0,
             critical: 90.0,
+            hold: std::time::Duration::ZERO,
             detail: detail.into(),
         };
         let process =

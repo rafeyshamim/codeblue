@@ -10,8 +10,10 @@ pub mod network;
 pub mod processes;
 mod temperature;
 
+use std::time::Duration;
+
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Limits};
 
@@ -19,7 +21,7 @@ use crate::config::{Config, Limits};
 ///
 /// `Unknown` (could not be read) is worse than `Ok`: a check that does not work
 /// must never look healthy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Ok,
@@ -64,6 +66,9 @@ pub struct Reading {
     pub unit: Unit,
     pub warning: f64,
     pub critical: f64,
+    /// How long it must stay bad before an email.
+    #[serde(skip)]
+    pub hold: Duration,
     /// More words, like `3.1 of 16.0 GB`.
     pub detail: String,
 }
@@ -84,6 +89,7 @@ fn reading(id: &str, label: &str, unit: Unit, limits: Limits, measured: Measured
         unit,
         warning: limits.warning,
         critical: limits.critical,
+        hold: *limits.hold,
         detail,
     }
 }
@@ -137,8 +143,9 @@ pub fn worst(readings: &[Reading]) -> Level {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::span::Span;
 
-    const LIMITS: Limits = Limits { warning: 75.0, critical: 90.0 };
+    const LIMITS: Limits = Limits { warning: 75.0, critical: 90.0, hold: Span(Duration::ZERO) };
 
     #[test]
     fn levels_start_exactly_at_the_limit() {

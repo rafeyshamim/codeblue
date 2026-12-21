@@ -54,6 +54,7 @@ mod tests {
             unit: Unit::Percent,
             warning: 75.0,
             critical: 90.0,
+            hold: std::time::Duration::ZERO,
             detail: String::new(),
         };
         for value in [None, Some(0.0), Some(50.0), Some(100.0)] {

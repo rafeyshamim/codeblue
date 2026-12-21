@@ -1,33 +1,60 @@
 # codeblue settings. Delete a line to use its default.
 # A value at or above `warning` / `critical` gets that level.
+# `for`: it must stay there this long before you get an email.
+# Times: "30s", "5m", "2h", "1d".
 
 name = ""             # shown in the output; empty = the host name
+interval = "30s"      # time between checks of the background service
 
 [cpu]                 # percent, all cores together
 warning = 75
 critical = 90
+for = "5m"
 
 [memory]              # percent; disk cache does not count as used
 warning = 80
 critical = 92
+for = "3m"
 
 [swap]                # percent
 warning = 50
 critical = 80
+for = "10m"
 
 [load]                # 5 minute load average divided by the CPU cores
 warning = 1.5
 critical = 3.0
+for = "10m"
 
 [disk]                # percent of space and of inodes (number of files)
 paths = ["/"]
 warning = 80
 critical = 90
+for = "1m"
 
 [temperature]         # degrees Celsius of the CPU
 enabled = false       # many virtual servers have no sensor
 warning = 80
 critical = 95
+for = "2m"
+
+[alerts]
+send_warnings = false # false: only critical sends an email at once
+send_recovery = true  # an email when it is fine again
+recover_margin = 5    # percent below the limit before it counts as fine
+repeat_every = "6h"   # reminder while it stays bad; "0s" = never
+max_per_hour = 10     # emails; more alerts are joined into the next one
+quiet = ""            # no warnings by email in this time, like "23:00-07:00"
+
+[email]               # `codeblue init` fills this in
+to = []               # like ["me@gmail.com"]
+username = ""         # like "me@gmail.com"
+from = ""             # empty = the username
+host = "smtp.gmail.com"
+port = 465
+security = "tls"      # tls | starttls | none (only for a mail server on this machine)
+# The password is never in this file. It is in the file `password` next to it,
+# or in the environment variable CODEBLUE_SMTP_PASSWORD.
 
 [ui]                  # the live view (`codeblue`)
 refresh = 2.0         # seconds between updates (0.5-60)
