@@ -1,16 +1,13 @@
 //! How many days until the certificate of a website ends.
 
-use std::{
-    net::{TcpStream, ToSocketAddrs},
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use rustls::{
     ClientConfig, ClientConnection, RootCertStore, crypto::CryptoProvider, pki_types::ServerName,
 };
 
+use super::tcp::connect;
 use crate::output::format::now;
 
 /// The library that does the encryption. `ring` is marked as old because it has
@@ -28,8 +25,7 @@ pub fn days_left(host: &str, timeout: Duration) -> Result<f64> {
         _ => (host, 443),
     };
     let name = name.trim_start_matches('[').trim_end_matches(']'); // [::1]
-    let address = (name, port).to_socket_addrs()?.next().context("address not found")?;
-    let mut stream = TcpStream::connect_timeout(&address, timeout)?;
+    let mut stream = connect((name, port), timeout)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
 
