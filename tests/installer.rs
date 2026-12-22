@@ -69,3 +69,15 @@ fn the_path_hint_fits_the_shell() {
         assert!(worked && text.contains(hint), "{shell}: {text}");
     }
 }
+
+#[test]
+fn an_update_restarts_the_service_of_this_user_or_of_root() {
+    for (id, scope) in [("1000", "--user"), ("0", "--system")] {
+        let folder = folder(&format!("installer-service-{id}"));
+        program(&folder.join("bin/id"), &format!("echo {id}"));
+        let (worked, text) = install(&folder, "echo codeblue 1.0.0", "/bin/sh");
+        assert!(worked && text.contains("restarted the background service"), "{text}");
+        let calls = fs::read_to_string(folder.join("calls")).unwrap();
+        assert!(calls.ends_with(&format!("{scope} restart codeblue\n")), "{calls}");
+    }
+}

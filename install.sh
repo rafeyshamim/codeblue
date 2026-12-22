@@ -75,8 +75,10 @@ mv -f "$INSTALL_DIR/.codeblue.new" "$INSTALL_DIR/codeblue"
 say "installed $NEW to $INSTALL_DIR/codeblue"
 
 # A running background service still uses the old file: restart it.
-if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet codeblue 2>/dev/null; then
-    systemctl --user restart codeblue && say "restarted the background service"
+# Installed by root it is a system service.
+if [ "$(id -u)" = 0 ]; then SCOPE="--system"; else SCOPE="--user"; fi
+if command -v systemctl >/dev/null 2>&1 && systemctl "$SCOPE" is-active --quiet codeblue 2>/dev/null; then
+    systemctl "$SCOPE" restart codeblue && say "restarted the background service"
 fi
 
 case ":$PATH:" in
