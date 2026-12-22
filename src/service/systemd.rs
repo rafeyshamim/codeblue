@@ -2,7 +2,14 @@
 //!
 //! As a normal user this is a systemd user service, as root a system service.
 
-use std::{fs, io, path::Path, path::PathBuf, process::Command, thread, time::Duration};
+use std::{
+    fs, io,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail};
 
@@ -40,6 +47,8 @@ pub fn install(config: &Config, config_path: &Path) -> Result<()> {
     let folder = state::folder()?;
     // Must exist before the service starts with a read-only file system.
     fs::create_dir_all(&folder)?;
+    // Whoever can open the lock file could keep the service from starting.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
     let unit = unit(&program, &config_path, &folder, is_root())?;
     let path = unit_path()?;
     fs::create_dir_all(path.parent().context("no folder")?)?;

@@ -192,6 +192,8 @@ fn install_tells_if_the_service_does_not_stay_on() {
     fs::set_permissions(&password, fs::Permissions::from_mode(0o600)).unwrap();
     let (worked, text) = output(&mut codeblue(&home, &["install"]));
     assert!(worked && text.contains("now runs in the background"), "{text}");
+    // Others must not reach the lock file.
+    assert_eq!(rights(&home.join(".local/state/codeblue")), 0o700);
     let (worked, text) = output(&mut codeblue(&home, &["uninstall"]));
     assert!(worked && !home.join(".config/systemd/user/codeblue.service").exists(), "{text}");
     let calls = fs::read_to_string(home.join("calls")).unwrap();
