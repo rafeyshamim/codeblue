@@ -82,7 +82,13 @@ fi
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
     *) say "note: $INSTALL_DIR is not in your PATH. Add it, for example:"
-       say "      echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.profile" ;;
+       LINE="echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >>"
+       case "${SHELL:-}" in
+           */fish) say "      fish_add_path \"$INSTALL_DIR\"" ;;
+           */zsh) say "      $LINE ~/.zshrc" ;;
+           */bash) say "      $LINE ~/.bashrc" ;;
+           *) say "      $LINE ~/.profile" ;;
+       esac ;;
 esac
 
 say "next: run 'codeblue' for the live view, or 'codeblue init' for email alerts."

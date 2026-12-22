@@ -55,3 +55,17 @@ fn a_program_that_cannot_start_replaces_nothing() {
     assert_eq!(fs::read_dir(folder.join(".local/bin")).unwrap().count(), 1);
     assert!(!folder.join("calls").exists(), "the service was restarted");
 }
+
+#[test]
+fn the_path_hint_fits_the_shell() {
+    let folder = folder("installer-shells");
+    for (shell, hint) in [
+        ("/usr/bin/fish", "fish_add_path \""),
+        ("/bin/zsh", ">> ~/.zshrc\n"),
+        ("/bin/bash", ">> ~/.bashrc\n"),
+        ("/bin/dash", ">> ~/.profile\n"),
+    ] {
+        let (worked, text) = install(&folder, "echo codeblue 1.0.0", shell);
+        assert!(worked && text.contains(hint), "{shell}: {text}");
+    }
+}
