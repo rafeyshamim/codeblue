@@ -2,14 +2,14 @@
 //!
 //! As a normal user this is a systemd user service, as root a system service.
 
-use std::{fs, io, path::Path, path::PathBuf, process::Command};
+use std::{fs, io, path::Path, path::PathBuf, process::Command, thread, time::Duration};
 
 use anyhow::{Context, Result, bail};
 
 use crate::{
     alerts::state,
     config::{Config, home_folder, is_root},
-    email::smtp::{Mailer, password_file},
+    email::smtp::{Mailer, PASSWORD_VARIABLE, password_file},
 };
 
 const NAME: &str = "codeblue.service";
@@ -47,6 +47,19 @@ pub fn install(config: &Config, config_path: &Path) -> Result<()> {
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", NAME])?;
     systemctl(&["restart", NAME])?; // also takes over a new version or settings
+    let journal = format!("journalctl {}-u codeblue", if is_root() { "" } else { "--user " });
+    // A service that finds a mistake ends at once, and systemd says nothing.
+    thread::sleep(Duration::from_secs(1));
+    if systemctl(&["is-active", NAME]).is_err() {
+        let password = password_file(&config_path);
+        if !config.email.username.is_empty() && !password.exists() {
+            bail!(
+                "the service does not see the password in {PASSWORD_VARIABLE}: \
+                 save it with `codeblue init`, then run `codeblue install` again"
+            );
+        }
+        bail!("the service does not stay on. See why: {journal}");
+    }
     println!("codeblue now runs in the background and starts by itself.");
     if program.components().any(|part| part.as_os_str() == "target") {
         println!("Note: it runs from the build folder {}", program.display());
@@ -60,10 +73,7 @@ pub fn install(config: &Config, config_path: &Path) -> Result<()> {
             );
         }
     }
-    println!(
-        "See: codeblue status, or: journalctl {}-u codeblue",
-        if is_root() { "" } else { "--user " }
-    );
+    println!("See: codeblue status, or: {journal}");
     Ok(())
 }
 

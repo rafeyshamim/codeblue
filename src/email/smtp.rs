@@ -12,7 +12,7 @@ use lettre::{
 use super::Message;
 use crate::config::{Config, Email, Security};
 
-const PASSWORD_VARIABLE: &str = "CODEBLUE_SMTP_PASSWORD";
+pub const PASSWORD_VARIABLE: &str = "CODEBLUE_SMTP_PASSWORD";
 /// For each step of the connection.
 const TIMEOUT: Duration = Duration::from_secs(20);
 

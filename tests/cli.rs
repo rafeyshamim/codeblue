@@ -4,7 +4,10 @@
 use std::{
     fs::{self, File},
     io::{Read, Write},
-    os::{fd::FromRawFd, unix::process::CommandExt},
+    os::{
+        fd::FromRawFd,
+        unix::{fs::PermissionsExt, process::CommandExt},
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -34,6 +37,33 @@ fn codeblue(home: &Path, words: &[&str]) -> Command {
     let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
     command.args(words).env_clear().env("HOME", home).env("PATH", path);
     command
+}
+
+/// Writes programs that only imitate systemd. `is-active` starts the service for
+/// one second, without the variables of the caller, and tells if it stayed on.
+fn fake_systemd(home: &Path) {
+    let service = home.join(".config/systemd/user/codeblue.service");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> {0}/calls\n\
+         case \"$*\" in *is-active*) ;; *) exit 0 ;; esac\n\
+         start=$(sed -n 's/^ExecStart=//p' {1})\n\
+         env -i HOME={0} PATH=/usr/bin:/bin timeout 1 sh -c \"exec $start\" >/dev/null 2>&1\n\
+         [ $? = 124 ]\n",
+        home.display(),
+        service.display()
+    );
+    for (name, text) in [("systemctl", script.as_str()), ("loginctl", "#!/bin/sh\nexit 0\n")] {
+        let file = home.join("bin").join(name);
+        fs::write(&file, text).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// (worked, everything it printed)
+fn output(command: &mut Command) -> (bool, String) {
+    let output = command.stdin(Stdio::null()).output().unwrap();
+    let text = [output.stdout, output.stderr].concat();
+    (output.status.success(), String::from_utf8(text).unwrap())
 }
 
 /// `codeblue init` in a terminal of its own.
@@ -121,4 +151,29 @@ fn init_again_keeps_all_receivers() {
     assert!(Init::start(&home).answer_all("new@example.com", ""));
     let text = fs::read_to_string(&file).unwrap();
     assert!(text.contains("to = [\"new@example.com\", \"team@example.com\"]  # both\n"), "{text}");
+}
+
+#[test]
+fn install_tells_if_the_service_does_not_stay_on() {
+    let Some(home) = home("install") else { return };
+    fake_systemd(&home);
+    // Nothing is sent: port 1 has no mail server.
+    let email = "[email]\nto = [\"me@example.com\"]\nusername = \"me@example.com\"\n\
+                 host = \"127.0.0.1\"\nport = 1\nsecurity = \"none\"\n";
+    fs::write(settings(&home), email).unwrap();
+    // The service does not get the variables of this terminal.
+    let (worked, text) =
+        output(codeblue(&home, &["install"]).env("CODEBLUE_SMTP_PASSWORD", "secret"));
+    assert!(!worked && text.contains("does not see the password"), "{text}");
+    assert!(!text.contains("secret") && !text.contains("now runs"), "{text}");
+
+    let password = home.join(".config/codeblue/password");
+    fs::write(&password, "secret\n").unwrap();
+    fs::set_permissions(&password, fs::Permissions::from_mode(0o600)).unwrap();
+    let (worked, text) = output(&mut codeblue(&home, &["install"]));
+    assert!(worked && text.contains("now runs in the background"), "{text}");
+    let (worked, text) = output(&mut codeblue(&home, &["uninstall"]));
+    assert!(worked && !home.join(".config/systemd/user/codeblue.service").exists(), "{text}");
+    let calls = fs::read_to_string(home.join("calls")).unwrap();
+    assert!(calls.ends_with("--user disable --now codeblue.service\n--user daemon-reload\n"));
 }
