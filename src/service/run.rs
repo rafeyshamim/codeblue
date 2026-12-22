@@ -104,7 +104,10 @@ impl Watcher<'_> {
             log(notice);
         }
         self.state.outbox.add(notices);
-        if !muted && self.state.outbox.ready(wall, self.config.alerts.max_per_hour) {
+        // A restart is a warning too: it waits for the end of the quiet hours.
+        let only_warnings = self.state.outbox.waiting.iter().all(|n| n.level == Level::Warning);
+        let held = muted || (quiet && only_warnings);
+        if !held && self.state.outbox.ready(wall, self.config.alerts.max_per_hour) {
             self.send(&readings, &processes, wall);
             changed = true;
         }
@@ -197,7 +200,42 @@ fn log(notice: &Notice) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alerts::Kind;
     use crate::email::smtp::tests::{fake_server, settings};
+
+    #[test]
+    fn a_restart_waits_for_the_end_of_the_quiet_hours() {
+        let (port, emails) = fake_server("250 ok");
+        // Quiet hours around the current time.
+        let clock = local(now());
+        let minute = (clock.tm_hour * 60 + clock.tm_min + 1440) as u32;
+        let time = |minute: u32| format!("{:02}:{:02}", minute / 60 % 24, minute % 60);
+        let quiet = format!("{}-{}", time(minute - 5), time(minute + 5));
+        let text = format!("[alerts]\nquiet = \"{quiet}\"\n{}", settings(port));
+        let config = Config::parse(&text).unwrap();
+        let folder = std::env::temp_dir().join(format!("codeblue-quiet-{}", std::process::id()));
+        let mut watcher = Watcher {
+            config: &config,
+            mailer: Mailer::new(&config, Path::new("/none")).unwrap(),
+            server: "web".into(),
+            state: State::default(),
+            folder: &folder,
+            checker: Checker::default(),
+            processes: Processes::default(),
+            saved_at: 0,
+        };
+        let mut happens = |level, title: &str| {
+            let (title, detail) = (title.to_string(), String::new());
+            let notice = Notice { kind: Kind::Event, level, title, detail, at: now() };
+            watcher.state.outbox.add(vec![notice]);
+            watcher.round();
+            emails.try_recv().ok()
+        };
+        assert_eq!(happens(Level::Warning, "the server was restarted"), None);
+        let email = happens(Level::Critical, "memory was full").unwrap();
+        assert!(email.contains("Subject: [CRITICAL] web: memory was full and 1 more"), "{email}");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     /// Real checks, real rules and a real (local) mail server.
     #[test]
