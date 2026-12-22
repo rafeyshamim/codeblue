@@ -55,7 +55,13 @@ pub fn init(path: &Path) -> Result<()> {
     let disk = ask_limit("Disk is critical at (percent)", old.disk.critical)?;
 
     let quote = |text: &str| toml::Value::from(text).to_string();
-    set(&mut text, "email", "to", &format!("[{}]", quote(&email)));
+    // Only the first receiver is asked for: the others stay.
+    let mut to = old.email.to.clone();
+    to.splice(..to.len().min(1), [email]);
+    if to != old.email.to {
+        let list: Vec<String> = to.iter().map(|to| quote(to)).collect();
+        set(&mut text, "email", "to", &format!("[{}]", list.join(", ")));
+    }
     set(&mut text, "email", "username", &quote(&username));
     set(&mut text, "email", "host", &quote(&host));
     set(&mut text, "email", "port", &port.to_string());
