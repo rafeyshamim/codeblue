@@ -9,6 +9,7 @@ pub mod theme;
 
 use std::{
     fs, io,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -396,8 +397,9 @@ pub fn create_default(path: &Path) -> Result<bool> {
         fs::create_dir_all(folder)
             .with_context(|| format!("could not create {}", folder.display()))?;
     }
-    // `create_new` never overwrites an existing file.
-    match fs::OpenOptions::new().write(true).create_new(true).open(path) {
+    // `create_new` never overwrites an existing file. Only you may read it:
+    // addresses in it can hold secrets.
+    match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
         Ok(mut file) => {
             io::Write::write_all(&mut file, DEFAULT_FILE.as_bytes())?;
             Ok(true)

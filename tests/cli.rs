@@ -62,6 +62,10 @@ fn fake_systemd(home: &Path) {
     }
 }
 
+fn rights(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
 /// (worked, everything it printed)
 fn output(command: &mut Command) -> (bool, String) {
     let output = command.stdin(Stdio::null()).output().unwrap();
@@ -216,4 +220,14 @@ fn ctrl_c_at_the_password_gives_the_terminal_back() {
     assert_eq!(init.child.wait().unwrap().signal(), Some(libc::SIGINT));
     assert!(init.echoes());
     assert!(!home.join(".config/codeblue/password").exists());
+}
+
+#[test]
+fn only_you_can_read_the_settings() {
+    let Some(home) = home("config") else { return };
+    let (worked, text) = output(&mut codeblue(&home, &["config"]));
+    assert!(worked && text.starts_with("Created "), "{text}");
+    assert_eq!(rights(&settings(&home)), 0o600);
+    let (worked, text) = output(&mut codeblue(&home, &["config"]));
+    assert!(worked && text.starts_with("It is valid: "), "{text}");
 }
