@@ -10,7 +10,7 @@ your own limits, email alerts and daily reports, in one small Rust program for L
 
 - **Small:** one 3.6 MB file, 5 to 8 MB RAM. No database, no web page, no open port, no root.
 - **Quiet:** one email when something stays bad, one when it is fine again. Short
-  spikes, jumping values and restarts send nothing extra.
+  spikes, jumping values and restarts of codeblue send nothing extra.
 - **More than CPU:** disks (and *when* they will be full), systemd services,
   websites, SSL certificates, ports, and any script of yours.
 - **Yours:** every limit and every color is in one short settings file.
@@ -39,11 +39,15 @@ clean HTML emails with colors and bars, plus a plain text version.
 As root (for `[[command]]` checks that need root), copy the program to a root
 folder first: `sudo install -m755 ~/.local/bin/codeblue /usr/local/bin/`, then
 `sudo codeblue init` and `sudo codeblue install`. Settings go to `/etc/codeblue`.
+This service is separate from the one of your user: also use `sudo` for `status`,
+`mute` and `report`.
 
 An alert looks like this:
 
 ```
 Subject: [CRITICAL] web-1: CPU 96.0%
+
+web-1
 
 CRITICAL: CPU 96.0%
   for 5m, limit 90.0%, 4 cores (2026-12-22 14:02)
@@ -124,7 +128,7 @@ All settings with their defaults: [`src/config/default.toml`](src/config/default
 | Disk full | days left at the current growth (background service, after one day) |
 | CPU heat | hottest CPU sensor (off by default) |
 | Services | is the systemd service active? |
-| Websites | expected status code in time; days until the certificate ends |
+| Websites | expected status code in time, after redirects; days until the certificate ends |
 | Ports | does something answer? |
 | Your scripts | exit code and first line of output |
 | Events | server restarted; Linux ended a program because memory was full |

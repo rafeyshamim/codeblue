@@ -54,7 +54,7 @@ critical = 2
 #
 # [[url]]
 # address = "https://example.com/"
-# status = 200        # expected answer
+# status = 200        # expected answer, after redirects
 # timeout = "10s"
 # for = "2m"
 #
@@ -89,7 +89,8 @@ host = "smtp.gmail.com"
 port = 465
 security = "tls"      # tls | starttls | none (only for a mail server on this machine)
 # The password is never in this file. It is in the file `password` next to it,
-# or in the environment variable CODEBLUE_SMTP_PASSWORD.
+# or in the environment variable CODEBLUE_SMTP_PASSWORD (`codeblue install` needs
+# the file: a service does not see the variables of your terminal).
 
 [report]
 schedule = "daily"    # off | daily | weekly (Monday)

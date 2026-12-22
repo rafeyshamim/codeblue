@@ -126,7 +126,8 @@ minute mein dobara koshish. Net aane par sab ek hi email mein jaati hain.
 
 **SSL certificate kya hai?** Website ka pehchaan-patra, jiski expiry date hoti
 hai. Expire hua toh browser sabko laal warning dikhata hai. Isliye 14 din pehle
-warning milti hai. **nginx** ek web server hai: browser ko website ki files wahi deta hai.
+warning aur 5 din pehle critical dikhta hai. Email default mein sirf critical par
+jaati hai (`send_warnings = true` se warning par bhi). **nginx** ek web server hai: browser ko website ki files wahi deta hai.
 
 **Email ka HTML:** `email/message.rs` har email do roop mein banata hai: saada
 text aur HTML. Mail programs `<style>` aur naye CSS hata dete hain, isliye HTML
@@ -147,7 +148,7 @@ hai ki ye aana band hua, aur wo aapko email karta hai.
 
 **`unsafe` kahan hai?** Jahan seedhe C ke functions bulate hain: `disk.rs`,
 `processes.rs`, `format.rs` (local time), `report.rs`, `command.rs` (program band
-karna), `systemd.rs`, `setup.rs` (password chhupana). Rust unhe check nahi kar sakta,
+karna), `config/mod.rs` (root hai?), `setup.rs` (password chhupana). Rust unhe check nahi kar sakta,
 isliye har jagah `SAFETY` comment batata hai ki ye theek kyun hai.
 
 ## 4. Rust ke words jo yahan dikhenge
@@ -191,4 +192,5 @@ cargo run -- check --json
 ```
 
 Tests har file ke neeche `mod tests` mein hain. Wo ye bhi dikhate hain ki
-function ko kaise use karna hai.
+function ko kaise use karna hai. `tests/cli.rs` poora program chalata hai (khaali
+home folder aur nakli `systemctl` ke saath), `tests/installer.rs` `install.sh` ko.
