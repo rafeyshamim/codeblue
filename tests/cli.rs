@@ -177,3 +177,14 @@ fn install_tells_if_the_service_does_not_stay_on() {
     let calls = fs::read_to_string(home.join("calls")).unwrap();
     assert!(calls.ends_with("--user disable --now codeblue.service\n--user daemon-reload\n"));
 }
+
+#[test]
+fn init_takes_a_very_low_limit() {
+    // The easy way to try an alert: a disk limit that is always passed.
+    for limit in ["1", "3", "50"] {
+        let Some(home) = home(&format!("init-low-{limit}")) else { return };
+        assert!(Init::start(&home).answer_all("me@example.com", limit), "{limit}");
+        let (worked, text) = output(&mut codeblue(&home, &["config"]));
+        assert!(worked, "{text}");
+    }
+}

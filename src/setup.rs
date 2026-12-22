@@ -76,8 +76,10 @@ pub fn init(path: &Path) -> Result<()> {
     ] {
         set(&mut text, section, "critical", &critical.to_string());
         if warning >= critical {
-            // Keep the warning below the new limit.
-            set(&mut text, section, "warning", &(critical * 0.85).round().to_string());
+            // Keep the warning below the new limit. A very small one is not rounded.
+            let lower = critical * 0.85;
+            let warning = if lower.round() < critical { lower.round() } else { lower };
+            set(&mut text, section, "warning", &warning.to_string());
         }
     }
     Config::parse(&text).context("these answers do not fit together")?;
