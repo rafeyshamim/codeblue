@@ -7,6 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use toml::Table;
 
 use crate::{
     alerts::state::write_private,
@@ -168,7 +169,12 @@ fn set(text: &mut String, section: &str, key: &str, value: &str) {
         .map_or(lines.len(), |length| start + 1 + length);
     match lines[start + 1..end].iter().position(is_key) {
         Some(found) => {
-            let line = &mut lines[start + 1 + found];
+            let first = start + 1 + found;
+            // A list may go over several lines.
+            let whole = |last: &usize| lines[first..=*last].join("\n").parse::<Table>().is_ok();
+            let last = (first..end).find(whole).unwrap_or(first);
+            lines.drain(first..last); // the comment to keep is in the last one
+            let line = &mut lines[first];
             // Keep a comment after the value (not a `#` inside quotes).
             let comment =
                 line.rfind(" #").filter(|at| line[*at..].matches('"').count().is_multiple_of(2));
@@ -196,6 +202,14 @@ mod tests {
             "[cpu] # x\nwarning = 5\ncritical = 80  # hot\n\n[disk]\nwarning = 3\ncritical = 1\n\n\
              [email]\nto = [\"a#b\"]\n"
         );
+    }
+
+    #[test]
+    fn replaces_a_list_over_several_lines() {
+        let mut text =
+            "[email]\nto = [\n    \"a\",  # me\n    \"b\",\n] # both\nport = 25\n".into();
+        set(&mut text, "email", "to", "[\"c\"]");
+        assert_eq!(text, "[email]\nto = [\"c\"]  # both\nport = 25\n");
     }
 
     #[test]
