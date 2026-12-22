@@ -112,7 +112,8 @@ fn explain(error: lettre::transport::smtp::Error) -> anyhow::Error {
         }
         _ => "",
     };
-    anyhow::Error::from(error).context(format!("the email was not sent{hint}"))
+    // The text of the error already contains its cause.
+    anyhow::anyhow!("the email was not sent{hint}: {error}")
 }
 
 #[cfg(test)]
@@ -188,10 +189,11 @@ pub mod tests {
 
     #[test]
     fn explains_problems() {
-        let (port, _emails) = fake_server("535 no");
+        let (port, _emails) = fake_server("535 refused");
         let config = Config::parse(&settings(port)).unwrap();
         let error = Mailer::new(&config, Path::new("/none")).unwrap().send(&message()).unwrap_err();
         assert!(format!("{error:#}").contains("app password"), "{error:#}");
+        assert_eq!(format!("{error:#}").matches("refused").count(), 1, "{error:#}");
         let missing =
             |text: &str| match Mailer::new(&Config::parse(text).unwrap(), Path::new("/none")) {
                 Ok(_) => panic!("worked"),
