@@ -233,3 +233,36 @@ fn only_you_can_read_the_settings() {
     let (worked, text) = output(&mut codeblue(&home, &["config"]));
     assert!(worked && text.starts_with("It is valid: "), "{text}");
 }
+
+#[test]
+fn services_and_exit_codes() {
+    let Some(home) = home("services") else { return };
+    let systemctl = home.join("bin/systemctl");
+    // One word per service, in the order of the settings.
+    fs::write(&systemctl, "#!/bin/sh\nprintf 'active\\nfailed\\nactivating\\n'; exit 3\n").unwrap();
+    fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+    let names = "[services]\nnames = [\"nginx\", \"postgresql\", \"redis\", \"cron\"]\n";
+    fs::write(settings(&home), names).unwrap();
+    let checked = codeblue(&home, &["check", "--json"]).output().unwrap();
+    assert_eq!(checked.status.code(), Some(2));
+    let json: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
+    let levels: Vec<&str> = (json["checks"].as_array().unwrap().iter())
+        .filter(|check| check["id"].as_str().unwrap().starts_with("service:"))
+        .map(|check| check["level"].as_str().unwrap())
+        .collect();
+    assert_eq!(levels, ["ok", "critical", "warning", "unknown"]);
+    assert_eq!(codeblue(&home, &["chekc"]).output().unwrap().status.code(), Some(3));
+}
+
+#[test]
+fn mute_shows_in_status() {
+    let Some(home) = home("mute") else { return };
+    let run = |words: &[&str]| output(&mut codeblue(&home, words));
+    assert!(run(&["mute", "2h"]).1.starts_with("No emails until "));
+    let (worked, text) = run(&["status"]);
+    assert!(worked && text.starts_with("Service     not running\nMuted       until "), "{text}");
+    assert_eq!(rights(&home.join(".local/state/codeblue/muted-until")), 0o600);
+    assert_eq!(run(&["unmute"]).1, "Emails are on again.\n");
+    assert!(!run(&["status"]).1.contains("Muted"));
+    assert!(!run(&["mute", "10s"]).0 && !run(&["mute"]).0);
+}
