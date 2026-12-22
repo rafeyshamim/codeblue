@@ -148,7 +148,7 @@ fn unit(program: &Path, config: &Path, folder: &Path, root: bool) -> Result<Stri
         "[Unit]\nDescription=codeblue server health alerts\n\n[Service]\n\
          ExecStart={} run --config {}\nEnvironment={state_home}\n\
          Restart=on-failure\nRestartSec=30\nNice=5\nMemoryMax=200M\nNoNewPrivileges=yes\n",
-        quote(program)?,
+        quote(program)?.replace("$$", "$"), // a normal character here too
         quote(config)?
     );
     if root {
@@ -177,9 +177,11 @@ mod tests {
     #[test]
     fn writes_the_unit() {
         let paths =
-            [Path::new("/opt/my apps/code%blue"), Path::new("/c.toml"), Path::new("/s/codeblue")];
+            [Path::new("/opt/$my apps/code%blue"), Path::new("/$c.toml"), Path::new("/s/codeblue")];
         let text = unit(paths[0], paths[1], paths[2], true).unwrap();
-        assert!(text.contains("ExecStart=\"/opt/my apps/code%%blue\" run --config \"/c.toml\"\n"));
+        assert!(
+            text.contains("ExecStart=\"/opt/$my apps/code%%blue\" run --config \"/$$c.toml\"\n")
+        );
         assert!(text.contains("Environment=\"XDG_STATE_HOME=/s\"\n"));
         assert!(text.contains("ReadWritePaths=\"/s/codeblue\"\n"));
         assert!(!unit(paths[0], paths[1], paths[2], false).unwrap().contains("ProtectSystem"));
