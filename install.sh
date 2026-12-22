@@ -67,8 +67,12 @@ tar -xzf "$TMP/$FILE" -C "$TMP" codeblue
 mkdir -p "$INSTALL_DIR"
 # Install next to the old binary, then rename: a running codeblue keeps working.
 install -m 755 "$TMP/codeblue" "$INSTALL_DIR/.codeblue.new"
+if ! NEW="$("$INSTALL_DIR/.codeblue.new" --version)"; then
+    rm -f "$INSTALL_DIR/.codeblue.new"
+    fail "codeblue cannot start on this system (it needs glibc 2.35 or newer); nothing was changed"
+fi
 mv -f "$INSTALL_DIR/.codeblue.new" "$INSTALL_DIR/codeblue"
-say "installed $("$INSTALL_DIR/codeblue" --version) to $INSTALL_DIR/codeblue"
+say "installed $NEW to $INSTALL_DIR/codeblue"
 
 # A running background service still uses the old file: restart it.
 if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet codeblue 2>/dev/null; then
