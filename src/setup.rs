@@ -4,6 +4,7 @@ use std::{
     fs,
     io::{self, IsTerminal, Write},
     path::Path,
+    sync::OnceLock,
 };
 
 use anyhow::{Context, Result, bail};
@@ -133,6 +134,21 @@ fn read_line() -> Result<String> {
     Ok(line.trim().to_string())
 }
 
+/// The terminal as it was before the password question.
+static TERMINAL: OnceLock<libc::termios> = OnceLock::new();
+
+/// Ctrl+C at the password question: the terminal must show what you type again.
+extern "C" fn restore_and_end(signal: libc::c_int) {
+    // SAFETY: all three calls are allowed in a signal handler.
+    unsafe {
+        if let Some(terminal) = TERMINAL.get() {
+            libc::tcsetattr(0, libc::TCSANOW, terminal);
+        }
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
+}
+
 /// Reads a line without showing it.
 fn ask_hidden(question: &str) -> Result<String> {
     print!("{question}");
@@ -142,6 +158,12 @@ fn ask_hidden(question: &str) -> Result<String> {
     // SAFETY: descriptor 0 is a terminal (checked in `init`).
     if unsafe { libc::tcgetattr(0, &mut terminal) } != 0 {
         bail!("could not hide the password");
+    }
+    let _ = TERMINAL.set(terminal);
+    let restore = restore_and_end as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
+        // SAFETY: the handler has the right type and only makes allowed calls.
+        unsafe { libc::signal(signal, restore) };
     }
     let hidden = libc::termios { c_lflag: terminal.c_lflag & !libc::ECHO, ..terminal };
     // SAFETY: as above.

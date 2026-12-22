@@ -5,8 +5,11 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     os::{
-        fd::FromRawFd,
-        unix::{fs::PermissionsExt, process::CommandExt},
+        fd::{AsRawFd, FromRawFd},
+        unix::{
+            fs::PermissionsExt,
+            process::{CommandExt, ExitStatusExt},
+        },
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -121,8 +124,8 @@ impl Init {
         self.keyboard.write_all(keys.as_bytes()).unwrap();
     }
 
-    /// All questions in order; "" keeps the value.
-    fn answer_all(mut self, email: &str, disk: &str) -> bool {
+    /// All questions but the password; "" keeps the value.
+    fn answer_first(&mut self, email: &str, disk: &str) {
         for (question, answer) in [
             ("Your email address", email),
             ("Send from", ""),
@@ -130,11 +133,24 @@ impl Init {
             ("CPU is", ""),
             ("Memory is", ""),
             ("Disk is", disk),
-            ("Password", "new password"),
         ] {
             self.answer(question, &format!("{answer}\r"));
         }
+    }
+
+    fn answer_all(mut self, email: &str, disk: &str) -> bool {
+        self.answer_first(email, disk);
+        self.answer("Password", "new password\r");
         self.child.wait().unwrap().success()
+    }
+
+    /// Does the terminal show what is typed?
+    fn echoes(&self) -> bool {
+        // SAFETY: plain data, filled in by the call.
+        let mut terminal: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: the file is the terminal and `terminal` is valid.
+        assert_eq!(unsafe { libc::tcgetattr(self.keyboard.as_raw_fd(), &mut terminal) }, 0);
+        terminal.c_lflag & libc::ECHO != 0
     }
 }
 
@@ -187,4 +203,17 @@ fn init_takes_a_very_low_limit() {
         let (worked, text) = output(&mut codeblue(&home, &["config"]));
         assert!(worked, "{text}");
     }
+}
+
+#[test]
+fn ctrl_c_at_the_password_gives_the_terminal_back() {
+    let Some(home) = home("init-ctrl-c") else { return };
+    let mut init = Init::start(&home);
+    init.answer_first("me@example.com", "");
+    init.answer("Password", "sec");
+    assert!(!init.echoes());
+    init.keyboard.write_all(b"\x03").unwrap();
+    assert_eq!(init.child.wait().unwrap().signal(), Some(libc::SIGINT));
+    assert!(init.echoes());
+    assert!(!home.join(".config/codeblue/password").exists());
 }
