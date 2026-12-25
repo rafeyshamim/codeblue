@@ -32,7 +32,7 @@ pub fn measure(path: &str) -> Measured {
 
 fn percent(used: u64, free: u64) -> Option<f64> {
     let total = used.saturating_add(free);
-    (total > 0).then(|| used as f64 * 100.0 / total as f64)
+    (total > 0).then_some(used as f64 * 100.0 / total as f64)
 }
 
 fn statvfs(path: &str) -> Result<libc::statvfs> {
