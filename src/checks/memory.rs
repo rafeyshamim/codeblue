@@ -33,7 +33,7 @@ fn swap(text: &str) -> Measured {
 fn used(total: u64, free: u64) -> Option<(f64, String)> {
     let used = total.saturating_sub(free);
     let detail = format!("{} of {}", bytes(used), bytes(total));
-    (total > 0).then(|| (used as f64 * 100.0 / total as f64, detail))
+    (total > 0).then_some((used as f64 * 100.0 / total as f64, detail))
 }
 
 /// Reads a line like `MemTotal:  16000000 kB`, in bytes.
